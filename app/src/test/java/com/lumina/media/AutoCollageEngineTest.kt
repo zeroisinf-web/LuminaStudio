@@ -89,4 +89,17 @@ class AutoCollageEngineTest {
         assertEquals(orig1, swapped.cells[0].photoIndex)
         assertEquals(orig0, swapped.cells[1].photoIndex)
     }
+
+    @Test
+    fun dragBoundaryResizesAdjacentCellsWithoutGaps() {
+        val ratios = listOf(1f, 1f, 1f, 1f)
+        val layout = AutoCollageEngine.solve(ratios, CollageMode.AUTO_GRID, requestedCanvasRatio = 1f)
+        val boundaries = AutoCollageEngine.findInternalBoundaries(layout)
+        assertTrue("Expected internal boundaries for 2x2 grid", boundaries.isNotEmpty())
+        val vBound = boundaries.first { it.isVertical }
+        val dragged = AutoCollageEngine.dragBoundary(layout, vBound, deltaNorm = 0.14f, photoRatios = ratios)
+        val area = dragged.cells.sumOf { (it.width * it.height).toDouble() }
+        assertTrue("Expected full area 1.0 after boundary drag, got $area", abs(area - 1.0) < 0.01)
+        assertTrue("Expected cells on left side expanded past 0.60", dragged.cells[vBound.sideAIndices.first()].right > 0.60f)
+    }
 }

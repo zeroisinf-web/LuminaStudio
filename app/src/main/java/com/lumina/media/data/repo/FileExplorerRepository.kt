@@ -57,6 +57,34 @@ class FileExplorerRepository {
         src.renameTo(dst)
     }
 
+    /** Two-phase safe batch rename (handles cycles like A->B, B->A cleanly!). */
+    suspend fun renameBatch(pathToNewName: List<Pair<String, String>>): Int = withContext(Dispatchers.IO) {
+        val staged = mutableListOf<Triple<File, File, File>>() // (orig, temp, final)
+        for ((idx, pair) in pathToNewName.withIndex()) {
+            val (path, newName) = pair
+            val clean = newName.trim().replace("/", "")
+            if (clean.isEmpty()) continue
+            val src = File(path)
+            if (!src.exists() || src.name == clean) continue
+            val parent = src.parentFile ?: continue
+            val dst = File(parent, clean)
+            val tmp = File(parent, ".youexplore_ren_${System.nanoTime()}_$idx")
+            if (src.renameTo(tmp)) {
+                staged.add(Triple(src, tmp, dst))
+            }
+        }
+        var renamed = 0
+        for ((orig, tmp, dst) in staged) {
+            val target = if (dst.exists()) uniqueDest(dst.parentFile ?: continue, dst.name) else dst
+            if (tmp.renameTo(target)) {
+                renamed++
+            } else {
+                tmp.renameTo(orig) // rollback cleanly on failure
+            }
+        }
+        renamed
+    }
+
     suspend fun copy(paths: List<String>, targetDir: String): Int = withContext(Dispatchers.IO) {
         val destFolder = File(targetDir)
         if (!destFolder.exists() && !destFolder.mkdirs()) return@withContext 0

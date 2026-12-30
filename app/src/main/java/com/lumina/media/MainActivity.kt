@@ -104,7 +104,12 @@ class MainActivity : ComponentActivity() {
         val app = application as LuminaApp
         setContent {
             val prefs by app.preferencesRepository.prefs.collectAsState(initial = UserPrefs())
-            LuminaTheme(darkTheme = prefs.darkTheme, dynamicColor = false) {
+            LuminaTheme(
+                darkTheme = prefs.darkTheme,
+                dynamicColor = false,
+                appFont = prefs.appFont,
+                fontScale = prefs.fontScale.factor
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -284,6 +289,8 @@ private fun LuminaRootApp(
                 prefs = prefs,
                 onToggleDark = { scope.launch { app.preferencesRepository.setDarkTheme(it) } },
                 onToggleDynamic = { scope.launch { app.preferencesRepository.setDynamicColors(it) } },
+                onSelectFont = { f -> scope.launch { app.preferencesRepository.setAppFont(f) } },
+                onSelectFontScale = { sc -> scope.launch { app.preferencesRepository.setFontScale(sc) } },
                 onToggleHidden = { scope.launch { app.preferencesRepository.setShowHidden(it) } },
                 onToggleHighQuality = { scope.launch { app.preferencesRepository.setHighQualityExport(it) } },
                 onBack = { overlay = OverlayRoute.None }

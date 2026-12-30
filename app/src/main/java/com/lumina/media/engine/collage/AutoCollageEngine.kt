@@ -575,6 +575,104 @@ object AutoCollageEngine {
         return layout.copy(cells = list)
     }
 
+    /** A shared internal seam between adjacent collage cells that can be dragged live. */
+    data class CollageBoundary(
+        val id: String,
+        val isVertical: Boolean,       // true = vertical seam (drag left/right), false = horizontal seam (drag up/down)
+        val position: Float,           // normalized x (if vertical) or y (if horizontal) in (0, 1)
+        val spanStart: Float,          // normalized start along perpendicular axis
+        val spanEnd: Float,            // normalized end along perpendicular axis
+        val sideAIndices: List<Int>,   // cells on left (vertical) or top (horizontal)
+        val sideBIndices: List<Int>    // cells on right (vertical) or bottom (horizontal)
+    )
+
+    /** Detect all draggable shared internal boundaries in a grid / DP / magazine collage layout. */
+    fun findInternalBoundaries(layout: CollageLayout, eps: Float = 0.012f): List<CollageBoundary> {
+        val cells = layout.cells
+        if (cells.size < 2 || layout.modeLabel == "Freestyle") return emptyList()
+        val out = mutableListOf<CollageBoundary>()
+
+        // Vertical seams (between left.right and right.left)
+        val vCoords = mutableListOf<Float>()
+        for (i in cells.indices) {
+            val x = cells[i].right
+            if (x > eps && x < 1f - eps && vCoords.none { abs(it - x) < eps }) vCoords.add(x)
+        }
+        vCoords.forEachIndexed { k, x ->
+            val leftAll = cells.indices.filter { abs(cells[it].right - x) < eps }
+            val rightAll = cells.indices.filter { abs(cells[it].left - x) < eps }
+            if (leftAll.isNotEmpty() && rightAll.isNotEmpty()) {
+                // Find overlapping span intervals
+                val spanStart = max(leftAll.minOf { cells[it].top }, rightAll.minOf { cells[it].top })
+                val spanEnd = min(leftAll.maxOf { cells[it].bottom }, rightAll.maxOf { cells[it].bottom })
+                if (spanEnd - spanStart > 0.05f) {
+                    val touchingLeft = leftAll.filter { cells[it].bottom > spanStart + eps && cells[it].top < spanEnd - eps }
+                    val touchingRight = rightAll.filter { cells[it].bottom > spanStart + eps && cells[it].top < spanEnd - eps }
+                    if (touchingLeft.isNotEmpty() && touchingRight.isNotEmpty()) {
+                        out.add(CollageBoundary("v_$k", true, x, spanStart, spanEnd, touchingLeft, touchingRight))
+                    }
+                }
+            }
+        }
+
+        // Horizontal seams (between top.bottom and bottom.top)
+        val hCoords = mutableListOf<Float>()
+        for (i in cells.indices) {
+            val y = cells[i].bottom
+            if (y > eps && y < 1f - eps && hCoords.none { abs(it - y) < eps }) hCoords.add(y)
+        }
+        hCoords.forEachIndexed { k, y ->
+            val topAll = cells.indices.filter { abs(cells[it].bottom - y) < eps }
+            val botAll = cells.indices.filter { abs(cells[it].top - y) < eps }
+            if (topAll.isNotEmpty() && botAll.isNotEmpty()) {
+                val spanStart = max(topAll.minOf { cells[it].left }, botAll.minOf { cells[it].left })
+                val spanEnd = min(topAll.maxOf { cells[it].right }, botAll.maxOf { cells[it].right })
+                if (spanEnd - spanStart > 0.05f) {
+                    val touchingTop = topAll.filter { cells[it].right > spanStart + eps && cells[it].left < spanEnd - eps }
+                    val touchingBot = botAll.filter { cells[it].right > spanStart + eps && cells[it].left < spanEnd - eps }
+                    if (touchingTop.isNotEmpty() && touchingBot.isNotEmpty()) {
+                        out.add(CollageBoundary("h_$k", false, y, spanStart, spanEnd, touchingTop, touchingBot))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Move a shared internal [boundary] by [deltaNorm] while keeping every adjacent cell tightly packed
+     * with zero gaps/overlaps and recomputing the live Fit Score.
+     */
+    fun dragBoundary(
+        layout: CollageLayout,
+        boundary: CollageBoundary,
+        deltaNorm: Float,
+        photoRatios: List<Float>,
+        minSize: Float = 0.12f
+    ): CollageLayout {
+        val cells = layout.cells.toMutableList()
+        if (boundary.sideAIndices.isEmpty() || boundary.sideBIndices.isEmpty()) return layout
+
+        if (boundary.isVertical) {
+            val minX = boundary.sideAIndices.maxOf { cells[it].left + minSize }
+            val maxX = boundary.sideBIndices.minOf { cells[it].right - minSize }
+            if (minX > maxX) return layout
+            val newX = (boundary.position + deltaNorm).coerceIn(minX, maxX)
+            boundary.sideAIndices.forEach { i -> cells[i] = cells[i].copy(right = newX) }
+            boundary.sideBIndices.forEach { i -> cells[i] = cells[i].copy(left = newX) }
+        } else {
+            val minY = boundary.sideAIndices.maxOf { cells[it].top + minSize }
+            val maxY = boundary.sideBIndices.minOf { cells[it].bottom - minSize }
+            if (minY > maxY) return layout
+            val newY = (boundary.position + deltaNorm).coerceIn(minY, maxY)
+            boundary.sideAIndices.forEach { i -> cells[i] = cells[i].copy(bottom = newY) }
+            boundary.sideBIndices.forEach { i -> cells[i] = cells[i].copy(top = newY) }
+        }
+
+        val score = if (photoRatios.isNotEmpty()) computeFitScore(cells, photoRatios, layout.canvasAspectRatio) else layout.fitScorePercent
+        return layout.copy(cells = cells, fitScorePercent = score)
+    }
+
     /**
      * Pure JVM calculator for exact canvas export dimensions.
      * - [CollageExportQuality.ORIGINAL]:

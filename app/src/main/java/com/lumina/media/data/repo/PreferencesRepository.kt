@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.lumina.media.core.theme.AppFont
+import com.lumina.media.core.theme.AppFontScale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -40,6 +42,8 @@ enum class FileSortBy(val label: String) {
 data class UserPrefs(
     val darkTheme: Boolean = true,
     val dynamicColors: Boolean = false,
+    val appFont: AppFont = AppFont.GOOGLE_SANS,
+    val fontScale: AppFontScale = AppFontScale.DEFAULT,
     val galleryColumns: Int = 3,
     val photoViewMode: MediaViewMode = MediaViewMode.GRID,
     val photoSort: MediaSortBy = MediaSortBy.DATE_DESC,
@@ -57,6 +61,8 @@ class PreferencesRepository(private val context: Context) {
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
+        val APP_FONT = stringPreferencesKey("app_font")
+        val FONT_SCALE = stringPreferencesKey("font_scale")
         val GALLERY_COLS = intPreferencesKey("gallery_cols")
         val PHOTO_VIEW = stringPreferencesKey("photo_view")
         val PHOTO_SORT = stringPreferencesKey("photo_sort")
@@ -73,6 +79,8 @@ class PreferencesRepository(private val context: Context) {
         UserPrefs(
             darkTheme = p[Keys.DARK_THEME] ?: true,
             dynamicColors = p[Keys.DYNAMIC_COLORS] ?: false,
+            appFont = runCatching { AppFont.valueOf(p[Keys.APP_FONT] ?: "GOOGLE_SANS") }.getOrDefault(AppFont.GOOGLE_SANS),
+            fontScale = runCatching { AppFontScale.valueOf(p[Keys.FONT_SCALE] ?: "DEFAULT") }.getOrDefault(AppFontScale.DEFAULT),
             galleryColumns = (p[Keys.GALLERY_COLS] ?: 3).coerceIn(2, 5),
             photoViewMode = runCatching { MediaViewMode.valueOf(p[Keys.PHOTO_VIEW] ?: "GRID") }.getOrDefault(MediaViewMode.GRID),
             photoSort = runCatching { MediaSortBy.valueOf(p[Keys.PHOTO_SORT] ?: "DATE_DESC") }.getOrDefault(MediaSortBy.DATE_DESC),
@@ -88,6 +96,8 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDarkTheme(value: Boolean) = context.dataStore.edit { it[Keys.DARK_THEME] = value }
     suspend fun setDynamicColors(value: Boolean) = context.dataStore.edit { it[Keys.DYNAMIC_COLORS] = value }
+    suspend fun setAppFont(font: AppFont) = context.dataStore.edit { it[Keys.APP_FONT] = font.name }
+    suspend fun setFontScale(scale: AppFontScale) = context.dataStore.edit { it[Keys.FONT_SCALE] = scale.name }
     suspend fun setGalleryColumns(cols: Int) = context.dataStore.edit { it[Keys.GALLERY_COLS] = cols.coerceIn(2, 5) }
     suspend fun setPhotoViewMode(m: MediaViewMode) = context.dataStore.edit { it[Keys.PHOTO_VIEW] = m.name }
     suspend fun setPhotoSort(s: MediaSortBy) = context.dataStore.edit { it[Keys.PHOTO_SORT] = s.name }

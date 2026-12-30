@@ -7,10 +7,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
@@ -58,11 +65,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,13 +101,14 @@ import com.lumina.media.core.util.ImageUtils
 import com.lumina.media.core.util.MediaSaver
 import com.lumina.media.engine.collage.AspectPreset
 import com.lumina.media.engine.collage.AutoCollageEngine
-import androidx.compose.foundation.verticalScroll
+import com.lumina.media.engine.collage.AutoCollageEngine.CollageBoundary
 import com.lumina.media.engine.collage.CollageExportQuality
 import com.lumina.media.engine.collage.CollageLayout
 import com.lumina.media.engine.collage.CollageMode
 import com.lumina.media.engine.collage.CollagePhotoTransform
 import com.lumina.media.engine.collage.CollageRenderConfig
 import com.lumina.media.engine.collage.CollageTextLayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -140,6 +151,22 @@ fun CollageEditorScreen(
     var bottomTab by remember { mutableIntStateOf(0) }
     var showTextDialog by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var activeBoundaryId by remember { mutableStateOf<String?>(null) }
+    var fitHintText by remember { mutableStateOf<String?>(null) }
+
+    val currentLayout by rememberUpdatedState(layout)
+    val currentRatios by rememberUpdatedState(ratios)
+    val currentSelectedIdx by rememberUpdatedState(selectedCellIdx)
+    val currentSwapMode by rememberUpdatedState(swapMode)
+    val currentTransforms by rememberUpdatedState(transforms)
+    val currentUndoStack by rememberUpdatedState(undoStack)
+
+    LaunchedEffect(fitHintText) {
+        if (fitHintText != null) {
+            delay(1200L)
+            fitHintText = null
+        }
+    }
 
     val addPhotosLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(20)
@@ -182,29 +209,41 @@ fun CollageEditorScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        val selCellForHeader = selectedCellIdx?.let { layout.cells.getOrNull(it) }
+        val selTxForHeader = selCellForHeader?.let { transforms[it.photoIndex] ?: CollagePhotoTransform() }
+
         // Minimal read-only Fit Score + live true pixel dimensions readout
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     if (swapMode) "TAP ANOTHER PHOTO" else "AUTO COLLAGE",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${targetDims.first} × ${targetDims.second} px · ${exportQuality.label.uppercase()}",
+                    if (selTxForHeader != null) {
+                        "${targetDims.first} × ${targetDims.second} px · ${if (selTxForHeader.fitInside) "FIT" else "FILL"} · Double-tap"
+                    } else {
+                        "${targetDims.first} × ${targetDims.second} px · Double-tap fit · Drag seams"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFA3A3A3)
+                    color = Color(0xFFA3A3A3),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(color = Color.White.copy(alpha = 0.14f), shape = CircleShape) {
                 Text(
-                    "${layout.fitScorePercent}% FIT · ${layout.modeLabel.uppercase()}",
+                    "${layout.fitScorePercent}% FIT",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
@@ -299,21 +338,43 @@ fun CollageEditorScreen(
                                         RoundedCornerShape(radiusDp.dp)
                                     ) else Modifier
                                 )
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (swapMode && selectedCellIdx != null && selectedCellIdx != actualIdx) {
-                                        undoStack = undoStack + layout
-                                        layout = AutoCollageEngine.swapPhotos(layout, selectedCellIdx!!, actualIdx)
-                                        swapMode = false; selectedCellIdx = actualIdx
-                                    } else {
-                                        selectedCellIdx = if (isSel) null else actualIdx; swapMode = false
-                                    }
+                                .pointerInput(actualIdx, cell.photoIndex) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val sel = currentSelectedIdx
+                                            if (currentSwapMode && sel != null && sel != actualIdx) {
+                                                undoStack = currentUndoStack + currentLayout
+                                                layout = AutoCollageEngine.swapPhotos(currentLayout, sel, actualIdx)
+                                                swapMode = false
+                                                selectedCellIdx = actualIdx
+                                            } else {
+                                                selectedCellIdx = if (sel == actualIdx) null else actualIdx
+                                                swapMode = false
+                                            }
+                                        },
+                                        onDoubleTap = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val cur = currentTransforms[cell.photoIndex] ?: CollagePhotoTransform()
+                                            val nextFit = !cur.fitInside
+                                            transforms = currentTransforms + (
+                                                cell.photoIndex to if (nextFit) {
+                                                    cur.copy(fitInside = true, zoom = 1f, panX = 0f, panY = 0f)
+                                                } else {
+                                                    cur.copy(fitInside = false)
+                                                }
+                                            )
+                                            selectedCellIdx = actualIdx
+                                            swapMode = false
+                                            fitHintText = if (nextFit) "FIT · FULL PHOTO" else "FILL · CROP"
+                                        }
+                                    )
                                 }
                                 .pointerInput(isSel, cell.photoIndex) {
                                     if (isSel) {
                                         detectTransformGestures { _, pan, zoom, _ ->
-                                            val cur = transforms[cell.photoIndex] ?: CollagePhotoTransform()
-                                            transforms = transforms + (cell.photoIndex to cur.copy(
+                                            val cur = currentTransforms[cell.photoIndex] ?: CollagePhotoTransform()
+                                            transforms = currentTransforms + (cell.photoIndex to cur.copy(
                                                 zoom = (cur.zoom * zoom).coerceIn(0.75f, 4f),
                                                 panX = (cur.panX + pan.x / 200f).coerceIn(-1f, 1f),
                                                 panY = (cur.panY + pan.y / 200f).coerceIn(-1f, 1f)
@@ -337,6 +398,144 @@ fun CollageEditorScreen(
                         }
                     }
 
+                    // Draggable internal seam handles for resizing neighboring collage photos live
+                    val boundaries = remember(layout, swapMode) {
+                        if (swapMode) emptyList() else AutoCollageEngine.findInternalBoundaries(layout)
+                    }
+                    boundaries.forEach { b ->
+                        key(b.id) {
+                            val latestBoundary by rememberUpdatedState(b)
+                            val isActive = activeBoundaryId == b.id
+                            if (b.isVertical) {
+                                val seamX = padPx + b.position * innerW
+                                val yStart = padPx + b.spanStart * innerH
+                                val yEnd = padPx + b.spanEnd * innerH
+                                val spanH = (yEnd - yStart).coerceAtLeast(1f)
+                                val hitWidthDp = 28.dp
+                                val hitWidthPx = with(density) { hitWidthDp.toPx() }
+                                val spanHDp = with(density) { spanH.toDp() }
+                                val pillH = (if (isActive) 44.dp else 28.dp).coerceAtMost((spanHDp * 0.72f).coerceAtLeast(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .zIndex(if (isActive) 130f else 110f)
+                                        .offset { IntOffset((seamX - hitWidthPx / 2f).roundToInt(), yStart.roundToInt()) }
+                                        .size(hitWidthDp, spanHDp)
+                                        .pointerInput(b.id, innerW) {
+                                            var startLayout: CollageLayout? = null
+                                            var startBoundary: CollageBoundary? = null
+                                            var totalDeltaNorm = 0f
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    startLayout = currentLayout
+                                                    startBoundary = latestBoundary
+                                                    totalDeltaNorm = 0f
+                                                    activeBoundaryId = b.id
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragEnd = {
+                                                    val snap = startLayout
+                                                    if (snap != null && snap != currentLayout) {
+                                                        undoStack = currentUndoStack + snap
+                                                    }
+                                                    activeBoundaryId = null
+                                                    startLayout = null
+                                                    startBoundary = null
+                                                },
+                                                onDragCancel = {
+                                                    activeBoundaryId = null
+                                                    startLayout = null
+                                                    startBoundary = null
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val snap = startLayout ?: return@detectHorizontalDragGestures
+                                                    val sb = startBoundary ?: return@detectHorizontalDragGestures
+                                                    totalDeltaNorm += dragAmount / innerW
+                                                    layout = AutoCollageEngine.dragBoundary(snap, sb, totalDeltaNorm, currentRatios)
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isActive) {
+                                        Box(modifier = Modifier.width(2.dp).height(spanHDp).background(Color.White.copy(alpha = 0.85f)))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (isActive) 6.dp else 4.dp)
+                                            .height(pillH)
+                                            .clip(CircleShape)
+                                            .background(if (isActive) Color.White else Color.White.copy(alpha = 0.78f))
+                                            .border(0.8.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                                    )
+                                }
+                            } else {
+                                val seamY = padPx + b.position * innerH
+                                val xStart = padPx + b.spanStart * innerW
+                                val xEnd = padPx + b.spanEnd * innerW
+                                val spanW = (xEnd - xStart).coerceAtLeast(1f)
+                                val hitHeightDp = 28.dp
+                                val hitHeightPx = with(density) { hitHeightDp.toPx() }
+                                val spanWDp = with(density) { spanW.toDp() }
+                                val pillW = (if (isActive) 44.dp else 28.dp).coerceAtMost((spanWDp * 0.72f).coerceAtLeast(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .zIndex(if (isActive) 130f else 110f)
+                                        .offset { IntOffset(xStart.roundToInt(), (seamY - hitHeightPx / 2f).roundToInt()) }
+                                        .size(spanWDp, hitHeightDp)
+                                        .pointerInput(b.id, innerH) {
+                                            var startLayout: CollageLayout? = null
+                                            var startBoundary: CollageBoundary? = null
+                                            var totalDeltaNorm = 0f
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    startLayout = currentLayout
+                                                    startBoundary = latestBoundary
+                                                    totalDeltaNorm = 0f
+                                                    activeBoundaryId = b.id
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragEnd = {
+                                                    val snap = startLayout
+                                                    if (snap != null && snap != currentLayout) {
+                                                        undoStack = currentUndoStack + snap
+                                                    }
+                                                    activeBoundaryId = null
+                                                    startLayout = null
+                                                    startBoundary = null
+                                                },
+                                                onDragCancel = {
+                                                    activeBoundaryId = null
+                                                    startLayout = null
+                                                    startBoundary = null
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val snap = startLayout ?: return@detectVerticalDragGestures
+                                                    val sb = startBoundary ?: return@detectVerticalDragGestures
+                                                    totalDeltaNorm += dragAmount / innerH
+                                                    layout = AutoCollageEngine.dragBoundary(snap, sb, totalDeltaNorm, currentRatios)
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isActive) {
+                                        Box(modifier = Modifier.width(spanWDp).height(2.dp).background(Color.White.copy(alpha = 0.85f)))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(pillW)
+                                            .height(if (isActive) 6.dp else 4.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isActive) Color.White else Color.White.copy(alpha = 0.78f))
+                                            .border(0.8.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     textLayers.forEach { layer ->
                         Text(
                             text = layer.text,
@@ -344,11 +543,32 @@ fun CollageEditorScreen(
                             fontSize = layer.sizeSp.sp * 0.72f,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
+                                .zIndex(140f)
                                 .align(Alignment.TopCenter)
                                 .offset { IntOffset(((layer.xNorm - 0.5f) * totalW).roundToInt(), (layer.yNorm * totalH).roundToInt()) }
                         )
                     }
                 }
+                }
+            }
+
+            // Transient Fit / Fill double-tap feedback badge
+            androidx.compose.animation.AnimatedVisibility(
+                visible = fitHintText != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+            ) {
+                Surface(
+                    color = Color.White,
+                    contentColor = Color.Black,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = fitHintText.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
@@ -371,7 +591,13 @@ fun CollageEditorScreen(
                 IconButton(onClick = { swapMode = !swapMode }) {
                     Icon(Icons.Rounded.SwapHoriz, "Swap", tint = if (swapMode) Color.White else Color.Gray)
                 }
-                IconButton(onClick = { transforms = transforms + (idx to cur.copy(fitInside = !cur.fitInside)) }) {
+                IconButton(onClick = {
+                    val nextFit = !cur.fitInside
+                    transforms = transforms + (
+                        idx to if (nextFit) cur.copy(fitInside = true, zoom = 1f, panX = 0f, panY = 0f) else cur.copy(fitInside = false)
+                    )
+                    fitHintText = if (nextFit) "FIT · FULL PHOTO" else "FILL · CROP"
+                }) {
                     Icon(Icons.Rounded.FitScreen, "Fit/Fill", tint = if (cur.fitInside) Color.White else Color.Gray)
                 }
                 IconButton(onClick = { transforms = transforms + (idx to cur.copy(rotateQuarter = (cur.rotateQuarter + 1) % 4)) }) {

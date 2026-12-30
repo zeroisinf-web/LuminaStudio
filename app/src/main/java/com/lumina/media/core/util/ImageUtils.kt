@@ -118,9 +118,8 @@ object ImageUtils {
                 exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.let {
                     list.add("Captured" to it)
                 }
-                val latLong = FloatArray(2)
-                if (exif.getLatLong(latLong)) {
-                    list.add("Location" to String.format("%.4f, %.4f", latLong[0], latLong[1]))
+                exif.latLong?.let { coords ->
+                    list.add("Location" to String.format("%.4f, %.4f", coords[0], coords[1]))
                 }
             }
         }

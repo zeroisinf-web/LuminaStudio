@@ -83,9 +83,14 @@ val LuminaShapes = Shapes(
 fun LuminaTheme(
     darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
+    appFont: AppFont = AppFont.GOOGLE_SANS,
+    fontScale: Float = 1f,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColors else LightColors
+    val typography = androidx.compose.runtime.remember(appFont, fontScale) {
+        buildTypography(appFont, fontScale)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -100,7 +105,7 @@ fun LuminaTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = LuminaTypography,
+        typography = typography,
         shapes = LuminaShapes
     ) {
         // CRITICAL FIX: MaterialTheme alone leaves LocalContentColor = Color.Black!

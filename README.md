@@ -2,18 +2,24 @@
 
 Modern pure **black-and-white monochrome** Android media explorer, photo editor, automatic perfect-fit collage maker, music player, and multi-trim audio/video studio — built for **one-hand bottom ergonomics** with Kotlin, Jetpack Compose, Material 3, Coil 3, and Media3 Transformer.
 
-## Download APK (v3.0.0)
+## Download APK (v4.0.0)
 
-**[Download YouExplore-v3.0.apk (15 MB)](https://github.com/zeroisinf-web/LuminaStudio/raw/downloads/YouExplore-v3.0.apk)** — signed release APK (v2-signed, Android 8.0–15 / API 26–35).
+**[Download YouExplore-v4.0.apk](https://github.com/zeroisinf-web/LuminaStudio/raw/downloads/YouExplore-v4.0.apk)** — signed release APK (v2-signed, Android 8.0–15 / API 26–35).
 
-Enable *Install unknown apps* if prompted and open the downloaded APK (upgrades seamlessly over v1/v2).
+Enable *Install unknown apps* if prompted and open the downloaded APK (upgrades seamlessly over v1/v2/v3).
 
-## What's New in v3.0.0
+## What's New in v4.0.0
 
-- **Fixed Black-Font-on-Black Bug**: Bound `LocalContentColor` directly in `LuminaTheme`, `GlassCard`, root `Surface`, and all dark editor screens so every label and icon has crisp high contrast.
-- **Zero Overlapping Buttons**: Replaced magic floating bottom offsets with strict vertical `Column` + `weight(1f)` layouts, moved the background export progress banner to the top, split crowded tool rows into scrollable strips, and balanced equal-weight viewer slots.
-- **Slide-Finger Multi-Select**: Long-press any photo, video, or file and **slide your finger** across rows/columns with automatic edge scrolling to select or deselect dozens of items in one gesture.
-- **Zoomable Hold-and-Slide-Edge Trim Timeline**: Zoom **`1×` / `2×` / `4×` / `8×`** (plus double-tap zoom and auto-scroll to playhead), **hold & slide** thick white left/right edge handles with live video scrubbing and floating `IN`/`OUT` timecode badge, diagonal-hatched omit zones, Undo/Redo, and Skip-Cuts preview.
-- **Change View & Sort By Everywhere**: Persisted View Mode (`Grid` / `List`, `2×–5×` columns) and Sort By sheets for **Photos**, **Files**, and **Music**.
-- **System Back Gesture + Native Delete Confirmation**: Proper `BackHandler` on every overlay screen/folder and native Android 11+ `MediaStore.createDeleteRequest` delete dialogs.
-- **Original-Quality Collage & Long Stitch (Beyond 2K/4K)**: Defaults to **`Original`** resolution with **`JPG 98%`** or **`PNG Lossless`**, live predicted `W × H px` badge, dynamic heap-safe scaling up to 48 MP, and scrollable full-proportion **Vertical / Horizontal Stitch** preserving exact native lengths (e.g., 5 × `1080×2400` → `1080×12000 px`).
+- **Files Multi-Select Fixed (List & Grid)**: Added a prominent **`Select`** pill button in the bottom dock inside folders, circular checkboxes on every file/folder, image thumbnails in List/Grid rows, and conflict-free long-press slide-finger selection with edge auto-scroll.
+- **Multi-Rename (Batch Rename) in Files**: Live **Before → After** preview dialog supporting **Pattern** (`{n}` numbering, start 0/1, zero-pad), **Add Text** (prefix/suffix), **Replace** (case-sensitive toggle), and **Case** (`lowercase` / `UPPERCASE` / `Title Case`), with extension preservation and two-phase cycle-safe execution.
+- **Collage Double-Tap Fit ↔ Fill**: Double-tap any collage photo to snap between **Fit full photo** (auto-resets zoom/pan) and **Fill crop**, with haptic feedback and a transient status pill.
+- **Collage Draggable Internal Boundaries**: Hold and drag crisp monochrome pill handles along any shared vertical or horizontal seam to resize neighboring photos live with zero gaps, live Fit Score updates, and Undo support.
+- **Fonts & Font Sizes in Settings**: Choose **Google Sans**, **Mukta** (Latin + Devanagari), **OnePlus Sans** (Manrope), **Nothing OS** (Doto + Space Grotesk), or **System**, plus **Compact / Default / Large / XL** sizing with a live preview card and cache size readout.
+- **Zero-Overlap Bottom Dock Polish**: Split the inside-folder Files dock into a dedicated context action row above the full-width `Local | Library | Clean` switcher so narrow 320–360dp phones stay clean and legible.
+
+## Previous Highlights (v3.0.0)
+
+- **Strict B&W OLED Contrast**: Bound `LocalContentColor` across `LuminaTheme`, `GlassCard`, root `Surface`, and all dark editor screens.
+- **Zoomable Multi-Trim Timeline (`1×–8×`)**: Hold & slide edge handles with live video scrubbing, diagonal-hatched omit zones, Undo/Redo, and Skip-Cuts preview.
+- **Original-Quality Collage & Long Stitch**: Dynamic heap-safe scaling up to 48 MP (`JPG 98%` / `PNG Lossless`) preserving full native lengths in Vertical & Horizontal Stitch.
+- **View & Sort Persistence + Back Navigation**: Persisted Grid/List & Sort By sheets everywhere plus `BackHandler` and Android 11+ `MediaStore.createDeleteRequest`.
