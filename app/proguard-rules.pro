@@ -1,0 +1,3 @@
+-keep class com.lumina.media.data.model.** { *; }
+-dontwarn androidx.media3.**
+-dontwarn coil3.**
