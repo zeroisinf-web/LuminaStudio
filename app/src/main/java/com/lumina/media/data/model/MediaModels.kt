@@ -99,9 +99,15 @@ data class TimelineSegment(
     val id: String,
     val startMs: Long,
     val endMs: Long,
-    val keep: Boolean = true
+    val keep: Boolean = true,
+    val speed: Float = 1f,
+    val reverse: Boolean = false,
+    val muted: Boolean = false,
+    val volume: Float = 1f
 ) {
     val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
+    val outputDurationMs: Long
+        get() = (durationMs.toFloat() / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(1L)
 }
 
 @Immutable

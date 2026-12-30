@@ -145,8 +145,8 @@ object AudioToolsEngine {
     }
 
     /**
-     * Export edited audio (multi-segment Cut/Omit, Denoise, Speed, Volume, Fade, Reverse, Normalize)
-     * to M4A/AAC or WAV.
+     * Export edited audio (rearranged/duplicated clips, per-clip Speed/Reverse/Mute/Volume,
+     * Denoise, Fade, Normalize) to M4A/AAC or WAV.
      */
     suspend fun exportAudio(
         context: Context,
@@ -155,11 +155,39 @@ object AudioToolsEngine {
         outputFile: File,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (params.reverseAudio || params.format == AudioExportFormat.WAV || params.normalizePeak) {
+        val activeClips = params.segments.filter { it.keep }
+        val needsPcm = params.reverseAudio ||
+            activeClips.any { it.reverse } ||
+            params.format == AudioExportFormat.WAV ||
+            params.normalizePeak
+        if (needsPcm) {
             exportViaPcmPipeline(context, inputUri, params, outputFile, onProgress)
         } else {
             exportViaTransformer(context, inputUri, params, outputFile, onProgress)
         }
+    }
+
+    /** Export a single clip range reversed as M4A/AAC (reused by VideoReverseEngine!). */
+    suspend fun exportReversedAudioM4a(
+        context: Context,
+        inputUri: Uri,
+        startMs: Long,
+        endMs: Long,
+        outputFile: File
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val seg = listOf(TimelineSegment("rev", startMs, endMs, keep = true, reverse = true))
+        exportViaPcmPipeline(
+            context = context,
+            inputUri = inputUri,
+            params = AudioEditParams(
+                segments = seg,
+                totalDurationMs = endMs.coerceAtLeast(1000L),
+                reverseAudio = false,
+                format = AudioExportFormat.M4A
+            ),
+            outputFile = outputFile,
+            onProgress = { _, _ -> }
+        )
     }
 
     private suspend fun exportViaTransformer(
@@ -169,46 +197,50 @@ object AudioToolsEngine {
         outputFile: File,
         onProgress: (Float, String) -> Unit
     ): Result<File> {
-        val kept = TimelineSegmentHelper.resolveKeptRanges(params.totalDurationMs, params.segments)
-        val ranges = if (kept.isEmpty()) listOf(0L to params.totalDurationMs.coerceAtLeast(1000L)) else kept
-        val totalOutDurMs = ranges.sumOf { (s, e) -> (e - s).coerceAtLeast(1L) }
+        val clips = params.segments.filter { it.keep && it.durationMs >= 80L }
+            .ifEmpty { TimelineSegmentHelper.fullRange(params.totalDurationMs.coerceAtLeast(1000L)) }
+        val totalOutDurMs = TimelineSegmentHelper.totalOutputDurationMs(clips)
 
-        val audioProcessors = buildList<AudioProcessor> {
-            if (params.denoiseEnabled || abs(params.volumeGain - 1f) > 0.02f || params.fadeInMs > 0L || params.fadeOutMs > 0L) {
-                add(
-                    LuminaAudioEffectsProcessor(
-                        denoiseEnabled = params.denoiseEnabled,
-                        denoiseStrength = params.denoiseStrength,
-                        denoiseMode = params.denoiseMode,
-                        volumeGain = params.volumeGain,
-                        fadeInMs = params.fadeInMs,
-                        fadeOutMs = params.fadeOutMs,
-                        totalDurationMs = totalOutDurMs
+        // Preserve exact user-rearranged clip order & duplicates (DO NOT merge/sort!)
+        val items = clips.mapIndexed { idx, clip ->
+            val effSpeed = (clip.speed * params.speed).coerceIn(0.25f, 4f)
+            val effGain = if (clip.muted) 0f else (clip.volume * params.volumeGain).coerceIn(0f, 3f)
+            val isFirst = idx == 0
+            val isLast = idx == clips.lastIndex
+            val clipProcessors = buildList<AudioProcessor> {
+                if (params.denoiseEnabled || abs(effGain - 1f) > 0.02f || (isFirst && params.fadeInMs > 0L) || (isLast && params.fadeOutMs > 0L)) {
+                    add(
+                        LuminaAudioEffectsProcessor(
+                            denoiseEnabled = params.denoiseEnabled,
+                            denoiseStrength = params.denoiseStrength,
+                            denoiseMode = params.denoiseMode,
+                            volumeGain = effGain,
+                            fadeInMs = if (isFirst) params.fadeInMs else 0L,
+                            fadeOutMs = if (isLast) params.fadeOutMs else 0L,
+                            totalDurationMs = if (clips.size == 1) totalOutDurMs else clip.outputDurationMs
+                        )
                     )
-                )
+                }
+                if (abs(effSpeed - 1f) > 0.02f) {
+                    add(SonicAudioProcessor().apply { setSpeed(effSpeed) })
+                }
             }
-            if (abs(params.speed - 1f) > 0.02f) {
-                add(SonicAudioProcessor().apply { setSpeed(params.speed.coerceIn(0.25f, 4f)) })
-            }
-        }
-
-        val items = ranges.map { (startMs, endMs) ->
             val m3 = M3MediaItem.Builder()
                 .setUri(inputUri)
                 .setClippingConfiguration(
                     M3MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(startMs)
-                        .setEndPositionMs(endMs)
+                        .setStartPositionMs(clip.startMs)
+                        .setEndPositionMs(clip.endMs)
                         .build()
                 )
                 .build()
             EditedMediaItem.Builder(m3)
                 .setRemoveVideo(true)
-                .setEffects(Effects(audioProcessors, emptyList()))
+                .setEffects(Effects(clipProcessors, emptyList()))
                 .build()
         }
 
-        val sequence = EditedMediaItemSequence(items)
+        val sequence = EditedMediaItemSequence.Builder(items).build()
         val composition = Composition.Builder(listOf(sequence)).build()
         onProgress(0.05f, "Encoding audio…")
         return runTransformer(context, composition, outputFile, audioMime = MimeTypes.AUDIO_AAC, videoMime = null, onProgress = onProgress)
@@ -227,7 +259,7 @@ object AudioToolsEngine {
                 .setRemoveVideo(true)
                 .build()
         }
-        val composition = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
+        val composition = Composition.Builder(listOf(EditedMediaItemSequence.Builder(items).build())).build()
         return runTransformer(context, composition, outputFile, audioMime = MimeTypes.AUDIO_AAC, videoMime = null, onProgress = onProgress)
     }
 
@@ -255,7 +287,7 @@ object AudioToolsEngine {
                     )
                     .build()
             ).setRemoveVideo(true).build()
-            val comp = Composition.Builder(listOf(EditedMediaItemSequence(listOf(item)))).build()
+            val comp = Composition.Builder(listOf(EditedMediaItemSequence.Builder(listOf(item)).build())).build()
             val res = runTransformer(context, comp, outFile, audioMime = MimeTypes.AUDIO_AAC, videoMime = null) { p, _ ->
                 onProgress((idx + p) / ranges.size.toFloat(), "Exporting part ${idx + 1}/${ranges.size}")
             }
@@ -266,8 +298,8 @@ object AudioToolsEngine {
     }
 
     /**
-     * Full PCM pipeline supporting Reverse, WAV output, Peak Normalization,
-     * and offline two-pass STFT Spectral Noise Reduction.
+     * Full PCM pipeline supporting per-clip Rearrange, Duplicate, Reverse, Speed resample,
+     * Mute/Volume, WAV output, Peak Normalization, and offline STFT Spectral Noise Reduction.
      */
     private suspend fun exportViaPcmPipeline(
         context: Context,
@@ -277,22 +309,80 @@ object AudioToolsEngine {
         onProgress: (Float, String) -> Unit
     ): Result<File> = withContext(Dispatchers.Default) {
         try {
-            onProgress(0.05f, "Decoding PCM…")
-            val decoded = decodeToMonoOrStereoPcm16(context, inputUri, params.totalDurationMs, params.segments)
-                ?: return@withContext Result.failure(IllegalStateException("Unable to decode audio"))
+            val clips = params.segments.filter { it.keep && it.durationMs >= 80L }
+                .ifEmpty { TimelineSegmentHelper.fullRange(params.totalDurationMs.coerceAtLeast(1000L)) }
+            var sampleRate = 44_100
+            var channels = 2
+            val assembledChunks = mutableListOf<Array<FloatArray>>()
+            var totalFrames = 0
+            val maxTotalFrames = 48_000 * 180 // ~3 min safety ceiling in RAM
 
-            val sampleRate = decoded.sampleRate
-            val channels = decoded.channels
-            val frames = decoded.samples.size / channels
-            val chFloat = Array(channels) { FloatArray(frames) }
-            for (f in 0 until frames) {
-                for (c in 0 until channels) {
-                    chFloat[c][f] = decoded.samples[f * channels + c] / 32768f
+            clips.forEachIndexed { idx, clip ->
+                if (totalFrames >= maxTotalFrames) return@forEachIndexed
+                onProgress(0.05f + 0.42f * (idx.toFloat() / clips.size.toFloat()), "Decoding clip ${idx + 1}/${clips.size}…")
+                val decoded = decodeRangePcm16(context, inputUri, clip.startMs, clip.endMs)
+                    ?: return@forEachIndexed
+                if (idx == 0) {
+                    sampleRate = decoded.sampleRate
+                    channels = decoded.channels.coerceIn(1, 2)
                 }
+                val chCount = decoded.channels.coerceIn(1, 2)
+                val rawFrames = decoded.samples.size / chCount
+                if (rawFrames <= 0) return@forEachIndexed
+
+                val clipCh = Array(channels) { c ->
+                    val srcC = c.coerceAtMost(chCount - 1)
+                    FloatArray(rawFrames) { f -> decoded.samples[f * chCount + srcC] / 32768f }
+                }
+                // Per-clip reverse
+                if (clip.reverse || params.reverseAudio) {
+                    for (c in 0 until channels) clipCh[c].reverse()
+                }
+                // Per-clip speed resample (linear interpolation)
+                val effSpeed = (clip.speed * params.speed).coerceIn(0.25f, 4f)
+                val resampled = if (abs(effSpeed - 1f) > 0.02f) {
+                    val outLen = (rawFrames / effSpeed).toInt().coerceAtLeast(1)
+                    Array(channels) { c ->
+                        val src = clipCh[c]
+                        FloatArray(outLen) { i ->
+                            val srcPos = i * effSpeed
+                            val i0 = srcPos.toInt().coerceIn(0, rawFrames - 1)
+                            val i1 = (i0 + 1).coerceAtMost(rawFrames - 1)
+                            val frac = srcPos - i0
+                            src[i0] * (1f - frac) + src[i1] * frac
+                        }
+                    }
+                } else clipCh
+
+                // Per-clip volume / mute
+                val clipGain = if (clip.muted) 0f else clip.volume.coerceIn(0f, 3f)
+                if (abs(clipGain - 1f) > 0.01f) {
+                    for (c in 0 until channels) {
+                        for (i in resampled[c].indices) resampled[c][i] *= clipGain
+                    }
+                }
+                assembledChunks.add(resampled)
+                totalFrames += resampled[0].size
+            }
+
+            if (totalFrames <= 0) {
+                return@withContext Result.failure(IllegalStateException("Unable to decode audio clips"))
+            }
+
+            val frames = totalFrames.coerceAtMost(maxTotalFrames)
+            val chFloat = Array(channels) { FloatArray(frames) }
+            var writePos = 0
+            for (chunk in assembledChunks) {
+                val len = chunk[0].size.coerceAtMost(frames - writePos)
+                if (len <= 0) break
+                for (c in 0 until channels) {
+                    System.arraycopy(chunk[c], 0, chFloat[c], writePos, len)
+                }
+                writePos += len
             }
 
             if (params.denoiseEnabled && params.denoiseStrength > 0.02f) {
-                onProgress(0.35f, "Removing background noise…")
+                onProgress(0.55f, "Removing background noise…")
                 val engine = NoiseReductionEngine(
                     sampleRateHz = sampleRate,
                     config = DenoiseConfig(
@@ -303,13 +393,6 @@ object AudioToolsEngine {
                 )
                 for (c in 0 until channels) {
                     chFloat[c] = engine.processMono(chFloat[c])
-                }
-            }
-
-            if (params.reverseAudio) {
-                onProgress(0.65f, "Reversing audio…")
-                for (c in 0 until channels) {
-                    chFloat[c].reverse()
                 }
             }
 
@@ -327,10 +410,10 @@ object AudioToolsEngine {
                 }
             }
 
+            val totalMs = (frames * 1000L) / sampleRate.coerceAtLeast(1)
             val outPcm = ShortArray(frames * channels)
             for (f in 0 until frames) {
                 val posMs = (f * 1000L) / sampleRate.coerceAtLeast(1)
-                val totalMs = (frames * 1000L) / sampleRate.coerceAtLeast(1)
                 var fg = gain
                 if (params.fadeInMs > 0 && posMs < params.fadeInMs) {
                     fg *= (posMs.toFloat() / params.fadeInMs.toFloat()).coerceIn(0f, 1f)
@@ -343,25 +426,25 @@ object AudioToolsEngine {
                 }
             }
 
-            onProgress(0.82f, "Writing WAV…")
-            val wavFile = if (params.format == AudioExportFormat.WAV) outputFile else File(context.cacheDir, "tmp_${System.currentTimeMillis()}.wav")
+            onProgress(0.80f, "Writing WAV…")
+            val wavFile = if (params.format == AudioExportFormat.WAV) outputFile else File(context.cacheDir, "tmp_${System.nanoTime()}.wav")
             writeWavFile(wavFile, outPcm, sampleRate, channels)
 
             if (params.format == AudioExportFormat.M4A) {
-                onProgress(0.90f, "Compressing to M4A…")
+                onProgress(0.88f, "Compressing to M4A…")
                 val comp = Composition.Builder(
                     listOf(
-                        EditedMediaItemSequence(
+                        EditedMediaItemSequence.Builder(
                             listOf(
                                 EditedMediaItem.Builder(M3MediaItem.fromUri(Uri.fromFile(wavFile)))
                                     .setRemoveVideo(true)
                                     .build()
                             )
-                        )
+                        ).build()
                     )
                 ).build()
                 val res = runTransformer(context, comp, outputFile, audioMime = MimeTypes.AUDIO_AAC, videoMime = null, onProgress = { p, _ ->
-                    onProgress(0.90f + p * 0.10f, "Finalizing…")
+                    onProgress(0.88f + p * 0.12f, "Finalizing…")
                 })
                 wavFile.delete()
                 res
@@ -376,13 +459,12 @@ object AudioToolsEngine {
 
     private data class DecodedPcm(val samples: ShortArray, val sampleRate: Int, val channels: Int)
 
-    private fun decodeToMonoOrStereoPcm16(
+    private fun decodeRangePcm16(
         context: Context,
         uri: Uri,
-        totalDurationMs: Long,
-        segments: List<TimelineSegment>
+        startMs: Long,
+        endMs: Long
     ): DecodedPcm? {
-        val kept = TimelineSegmentHelper.resolveKeptRanges(totalDurationMs, segments)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -400,6 +482,9 @@ object AudioToolsEngine {
             }
             if (track < 0 || format == null) return null
             extractor.selectTrack(track)
+            if (startMs > 50L) {
+                extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
             val mime = format.getString(MediaFormat.KEY_MIME)!!
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -413,7 +498,7 @@ object AudioToolsEngine {
             var totalShorts = 0
             var inputDone = false
             var outputDone = false
-            val maxShorts = 48_000 * 2 * 180 // cap ~3 mins for safe in-memory reverse/WAV
+            val maxShorts = 48_000 * 2 * 120
 
             while (!outputDone && totalShorts < maxShorts) {
                 if (!inputDone) {
@@ -427,7 +512,12 @@ object AudioToolsEngine {
                         } else {
                             val ts = extractor.sampleTime
                             codec.queueInputBuffer(inIdx, 0, sz, ts, 0)
-                            extractor.advance()
+                            if (ts / 1000L > endMs + 400L) {
+                                inputDone = true
+                                codec.queueInputBuffer(inIdx, 0, 0, ts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            } else {
+                                extractor.advance()
+                            }
                         }
                     }
                 }
@@ -436,8 +526,7 @@ object AudioToolsEngine {
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)!!
                         val tsMs = info.presentationTimeUs / 1000L
-                        val keepIt = kept.isEmpty() || kept.any { (s, e) -> tsMs in s..e }
-                        if (info.size > 0 && keepIt) {
+                        if (info.size > 0 && tsMs in startMs..endMs) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
                             val sb = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -447,7 +536,7 @@ object AudioToolsEngine {
                             totalShorts += chunk.size
                         }
                         codec.releaseOutputBuffer(outIdx, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                        if (tsMs > endMs + 200L || info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val nf = codec.outputFormat

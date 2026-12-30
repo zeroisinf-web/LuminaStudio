@@ -1,9 +1,13 @@
 package com.lumina.media.data.repo
 
+import android.content.Context
 import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.lumina.media.data.model.FileEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.zip.ZipEntry
@@ -212,6 +216,103 @@ class FileExplorerRepository {
             scan(root, 0)
             results
         }
+
+    /**
+     * Search across the entire internal storage (not just the current folder!).
+     * First pulls instant matches from MediaStore.Files, then enriches with a cancellable BFS
+     * filesystem walk (skipping protected Android/data & Android/obb dirs).
+     */
+    suspend fun searchWholeStorage(
+        context: Context,
+        rootPath: String,
+        query: String,
+        showHidden: Boolean = false,
+        maxResults: Int = 250
+    ): List<FileEntry> = withContext(Dispatchers.IO) {
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return@withContext emptyList()
+
+        val seen = HashSet<String>()
+        val results = mutableListOf<FileEntry>()
+        val ctx = currentCoroutineContext()
+
+        fun addFile(file: File) {
+            if (results.size >= maxResults) return
+            if (!showHidden && file.name.startsWith(".")) return
+            val abs = file.absolutePath
+            if (!seen.add(abs)) return
+            val ext = file.extension.lowercase()
+            results.add(
+                FileEntry(
+                    path = abs,
+                    name = file.name,
+                    isDirectory = file.isDirectory,
+                    sizeBytes = if (file.isFile) file.length() else 0L,
+                    lastModifiedMs = file.lastModified(),
+                    childCount = if (file.isDirectory) file.list()?.size ?: 0 else 0,
+                    mimeType = if (file.isFile) {
+                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+                    } else "",
+                    extension = ext
+                )
+            )
+        }
+
+        // Phase 1: Instant indexed MediaStore.Files search (works even without All Files Access!)
+        runCatching {
+            val uri = MediaStore.Files.getContentUri("external")
+            val proj = arrayOf(
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.DISPLAY_NAME
+            )
+            val sel = "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%${needle}%")
+            context.contentResolver.query(uri, proj, sel, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { c ->
+                val dataIdx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                while (c.moveToNext() && results.size < maxResults && ctx.isActive) {
+                    val p = if (dataIdx >= 0) c.getString(dataIdx) else null
+                    if (!p.isNullOrBlank()) {
+                        val f = File(p)
+                        if (f.exists()) addFile(f)
+                    }
+                }
+            }
+        }
+
+        // Phase 2: BFS filesystem scan (catches folders, hidden files, unindexed APKs/docs!)
+        val root = File(rootPath)
+        if (root.exists() && root.isDirectory && results.size < maxResults && ctx.isActive) {
+            val queue = ArrayDeque<Pair<File, Int>>()
+            queue.add(root to 0)
+            var visitedDirs = 0
+            val maxDirs = 4000
+            while (queue.isNotEmpty() && results.size < maxResults && visitedDirs < maxDirs && ctx.isActive) {
+                val (dir, depth) = queue.removeFirst()
+                visitedDirs++
+                val children = dir.listFiles() ?: continue
+                for (child in children) {
+                    if (!ctx.isActive || results.size >= maxResults) break
+                    val name = child.name
+                    if (!showHidden && name.startsWith(".")) continue
+                    if (name.lowercase().contains(needle)) {
+                        addFile(child)
+                    }
+                    if (child.isDirectory && depth < 7) {
+                        val isProtectedAndroid = dir.name == "Android" && (name == "data" || name == "obb")
+                        if (!isProtectedAndroid) {
+                            queue.add(child to (depth + 1))
+                        }
+                    }
+                }
+            }
+        }
+
+        results.sortedWith(
+            compareByDescending<FileEntry> { it.name.lowercase().startsWith(needle) }
+                .thenByDescending { it.isDirectory }
+                .thenByDescending { it.lastModifiedMs }
+        )
+    }
 
     private fun uniqueDest(dir: File, name: String): File {
         var candidate = File(dir, name)

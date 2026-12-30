@@ -166,6 +166,10 @@ fun FilesScreen(
     var rawEntries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var folderQuery by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var searchWholeStorage by remember { mutableStateOf(true) }
+    var searchTypeFilter by remember { mutableStateOf("All") }
+    var globalResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var globalSearching by remember { mutableStateOf(false) }
 
     var selectModeActive by remember { mutableStateOf(false) }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -187,9 +191,35 @@ fun FilesScreen(
     var emptyDirs by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedCat by remember { mutableStateOf<String?>(null) }
 
-    val entries = remember(rawEntries, sortBy, folderQuery) {
-        val sorted = MediaSorter.sortFiles(rawEntries, sortBy)
-        if (folderQuery.isBlank()) sorted else sorted.filter { it.name.contains(folderQuery, ignoreCase = true) }
+    val isGlobalSearchActive = activeTab == 0 && searchOpen && searchWholeStorage && folderQuery.isNotBlank()
+
+    LaunchedEffect(folderQuery, searchWholeStorage, searchOpen, showHidden) {
+        if (!searchOpen || !searchWholeStorage || folderQuery.isBlank()) {
+            globalResults = emptyList()
+            globalSearching = false
+            return@LaunchedEffect
+        }
+        globalSearching = true
+        delay(220L)
+        globalResults = fileRepo.searchWholeStorage(context, rootPath, folderQuery, showHidden)
+        globalSearching = false
+    }
+
+    val entries = remember(rawEntries, globalResults, isGlobalSearchActive, searchTypeFilter, sortBy, folderQuery) {
+        val base = if (isGlobalSearchActive) {
+            when (searchTypeFilter) {
+                "Photos" -> globalResults.filter { !it.isDirectory && it.mimeType.startsWith("image/") }
+                "Videos" -> globalResults.filter { !it.isDirectory && it.mimeType.startsWith("video/") }
+                "Audio" -> globalResults.filter { !it.isDirectory && it.mimeType.startsWith("audio/") }
+                "Docs" -> globalResults.filter { !it.isDirectory && it.extension in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "zip", "rar", "7z") }
+                "APK" -> globalResults.filter { !it.isDirectory && it.extension == "apk" }
+                "Folders" -> globalResults.filter { it.isDirectory }
+                else -> globalResults
+            }
+        } else {
+            if (folderQuery.isBlank()) rawEntries else rawEntries.filter { it.name.contains(folderQuery, ignoreCase = true) }
+        }
+        MediaSorter.sortFiles(base, sortBy)
     }
     val hasAllFiles = PermissionHelper.hasAllFilesAccess()
 
@@ -218,7 +248,7 @@ fun FilesScreen(
     BackHandler(enabled = selectionMode || searchOpen || (activeTab == 0 && currentPath != null) || (activeTab == 1 && selectedCat != null)) {
         when {
             selectionMode -> clearSelection()
-            searchOpen -> { searchOpen = false; folderQuery = "" }
+            searchOpen -> { searchOpen = false; folderQuery = ""; searchTypeFilter = "All" }
             activeTab == 1 && selectedCat != null -> selectedCat = null
             activeTab == 0 && currentPath != null -> {
                 val parent = File(currentPath!!).parentFile
@@ -241,6 +271,7 @@ fun FilesScreen(
             Text(
                 text = when {
                     selectionMode -> "${selectedPaths.size} Selected"
+                    isGlobalSearchActive -> if (globalSearching) "Searching…" else "${entries.size} Found"
                     activeTab == 0 && currentPath != null ->
                         if (currentPath == rootPath) "Main Storage" else File(currentPath!!).name
                     activeTab == 1 && selectedCat != null -> selectedCat!!
@@ -255,20 +286,68 @@ fun FilesScreen(
             Text(
                 text = when {
                     selectionMode -> "Tap or slide finger to select files"
+                    isGlobalSearchActive -> "Whole storage · \"$folderQuery\" · $searchTypeFilter"
                     activeTab == 0 && currentPath != null -> "${entries.size} items · ${viewMode.label} · ${sortBy.label}"
                     activeTab == 1 -> "Smart media categories"
                     activeTab == 2 -> "Duplicates, folders & clutter"
                     else -> "Storage & local files"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (activeTab) {
                 0 -> {
-                    if (currentPath == null) {
+                    if (isGlobalSearchActive) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (globalSearching) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(2.dp).clip(CircleShape),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
+                                )
+                            }
+                            if (entries.isEmpty() && !globalSearching) {
+                                EmptyStateView(
+                                    icon = Icons.Rounded.Search,
+                                    title = "No matches in storage",
+                                    subtitle = "Try another filename, extension, or filter.",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    items(entries, key = { it.path }) { entry ->
+                                        val isSel = entry.path in selectedPaths
+                                        val relParent = File(entry.path).parentFile?.absolutePath
+                                            ?.removePrefix(rootPath)?.trim('/')
+                                            ?.ifEmpty { "Main Storage" } ?: "Storage"
+                                        FileEntryRow(
+                                            entry = entry,
+                                            selected = isSel,
+                                            selectionMode = selectionMode,
+                                            subtitleOverride = "$relParent · ${if (entry.isDirectory) "${entry.childCount} items" else Formatters.bytes(entry.sizeBytes)}",
+                                            onClick = {
+                                                if (selectionMode) toggleSelect(entry.path)
+                                                else if (entry.isDirectory) {
+                                                    currentPath = entry.path
+                                                    searchOpen = false
+                                                    folderQuery = ""
+                                                } else openFileSmart(context, entry, visualMedia, audioMedia, onOpenMediaItem, onEditAudio)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (currentPath == null) {
                         LazyColumn(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -662,17 +741,48 @@ fun FilesScreen(
             modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AnimatedVisibility(visible = searchOpen && activeTab == 0 && currentPath != null && !selectionMode) {
-                OutlinedTextField(
-                    value = folderQuery,
-                    onValueChange = { folderQuery = it },
-                    placeholder = { Text("Filter this folder…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    singleLine = true, shape = CircleShape,
-                    trailingIcon = {
-                        if (folderQuery.isNotEmpty()) Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.clickable { folderQuery = "" })
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            AnimatedVisibility(visible = searchOpen && activeTab == 0 && !selectionMode) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (currentPath != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChipPill("All Storage", searchWholeStorage, { searchWholeStorage = true })
+                            FilterChipPill("This Folder", !searchWholeStorage, { searchWholeStorage = false; searchTypeFilter = "All" })
+                        }
+                    }
+                    if (searchWholeStorage || currentPath == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("All", "Photos", "Videos", "Audio", "Docs", "APK", "Folders").forEach { kind ->
+                                FilterChipPill(kind, searchTypeFilter == kind, { searchTypeFilter = kind })
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = folderQuery,
+                        onValueChange = { folderQuery = it },
+                        placeholder = {
+                            Text(
+                                if (searchWholeStorage || currentPath == null) "Search whole storage…" else "Filter this folder…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        singleLine = true,
+                        shape = CircleShape,
+                        trailingIcon = {
+                            Icon(
+                                Icons.Rounded.Close,
+                                "Close",
+                                modifier = Modifier.clickable {
+                                    if (folderQuery.isNotEmpty()) folderQuery = ""
+                                    else { searchOpen = false; searchTypeFilter = "All" }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             AnimatedVisibility(visible = clipboardPaths.isNotEmpty() && activeTab == 0 && currentPath != null) {
@@ -756,21 +866,24 @@ fun FilesScreen(
             }
 
             // Non-overlapping two-row dock inside folders/categories so narrow phones never clip tabs
-            if ((activeTab == 0 && currentPath != null) || (activeTab == 1 && selectedCat != null)) {
+            if ((activeTab == 0 && (currentPath != null || isGlobalSearchActive)) || (activeTab == 1 && selectedCat != null)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThumbIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", {
-                        if (activeTab == 1) selectedCat = null
-                        else {
-                            val parent = File(currentPath!!).parentFile
-                            currentPath = if (parent != null && parent.absolutePath.startsWith(rootPath) && currentPath != rootPath) parent.absolutePath else null
-                            clearSelection()
+                        when {
+                            isGlobalSearchActive -> { searchOpen = false; folderQuery = ""; searchTypeFilter = "All"; clearSelection() }
+                            activeTab == 1 -> selectedCat = null
+                            else -> {
+                                val parent = File(currentPath!!).parentFile
+                                currentPath = if (parent != null && parent.absolutePath.startsWith(rootPath) && currentPath != rootPath) parent.absolutePath else null
+                                clearSelection()
+                            }
                         }
                     }, size = 40.dp)
-                    if (activeTab == 0 && currentPath != null) {
+                    if (activeTab == 0) {
                         val pillBg = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
                         val pillFg = if (selectionMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                         Surface(
@@ -798,13 +911,24 @@ fun FilesScreen(
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        ThumbIconButton(Icons.Rounded.Search, "Search", { searchOpen = !searchOpen; if (!searchOpen) folderQuery = "" }, active = searchOpen, size = 40.dp)
+                        ThumbIconButton(Icons.Rounded.Search, "Search Storage", { searchOpen = !searchOpen; if (!searchOpen) { folderQuery = ""; searchTypeFilter = "All" } }, active = searchOpen, size = 40.dp)
                         ThumbIconButton(Icons.AutoMirrored.Rounded.Sort, "View & Sort", { showViewSortSheet = true }, size = 40.dp)
-                        ThumbIconButton(Icons.Rounded.CreateNewFolder, "New Folder", { showNewFolderDialog = true }, size = 40.dp)
+                        if (currentPath != null) {
+                            ThumbIconButton(Icons.Rounded.CreateNewFolder, "New Folder", { showNewFolderDialog = true }, size = 40.dp)
+                        }
                     }
                 }
             }
-            SegmentedPillBar(listOf("Local", "Library", "Clean"), activeTab, { activeTab = it }, modifier = Modifier.fillMaxWidth())
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SegmentedPillBar(listOf("Local", "Library", "Clean"), activeTab, { activeTab = it }, modifier = Modifier.weight(1f))
+                if (activeTab == 0 && currentPath == null && !isGlobalSearchActive) {
+                    ThumbIconButton(Icons.Rounded.Search, "Search All Storage", {
+                        searchWholeStorage = true
+                        searchOpen = !searchOpen
+                        if (!searchOpen) { folderQuery = ""; searchTypeFilter = "All" }
+                    }, active = searchOpen, size = 42.dp)
+                }
+            }
         }
     }
 
@@ -1052,6 +1176,7 @@ private fun FileEntryRow(
     entry: FileEntry,
     selected: Boolean,
     selectionMode: Boolean,
+    subtitleOverride: String? = null,
     onClick: () -> Unit
 ) {
     val icon = fileIcon(entry)
@@ -1095,7 +1220,7 @@ private fun FileEntryRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(entry.name, style = MaterialTheme.typography.titleSmall, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                text = if (entry.isDirectory) "${entry.childCount} items"
+                text = subtitleOverride ?: if (entry.isDirectory) "${entry.childCount} items"
                 else if (entry.extension.isNotBlank()) "${Formatters.bytes(entry.sizeBytes)} · .${entry.extension.uppercase()}"
                 else Formatters.bytes(entry.sizeBytes),
                 style = MaterialTheme.typography.bodySmall,

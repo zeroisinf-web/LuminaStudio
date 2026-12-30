@@ -4,14 +4,18 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,34 +34,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.GifBox
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.NoiseAware
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -68,12 +77,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +94,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -90,9 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -104,9 +114,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.ui.PlayerView
 import com.lumina.media.core.ui.FilterChipPill
-import com.lumina.media.core.ui.GlassCard
-import com.lumina.media.core.ui.SegmentedPillBar
-import com.lumina.media.core.ui.ThumbIconButton
 import com.lumina.media.core.util.Formatters
 import com.lumina.media.core.util.MediaSaver
 import com.lumina.media.data.export.ExportJobManager
@@ -127,6 +134,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class EditorInitialTab {
@@ -137,14 +146,23 @@ enum class EditorInitialTab {
     VIDEO
 }
 
+private enum class EditorDrawer {
+    NONE,
+    SPEED,
+    VOLUME,
+    DENOISE,
+    STABILIZE,
+    MORE
+}
+
 /**
- * YouExplore v3.0 Monochrome Pro Audio & Video Studio Editor:
- *  - Zoomable timeline (1x / 2x / 4x / 8x + double-tap toggle + horizontal scroll)
- *  - Hold & Slide LEFT/RIGHT edge handles with live frame scrubbing & floating timecode tooltip!
- *  - Tap segment on timeline to select & reveal handles
- *  - Zero overlapping buttons on narrow 320dp-440dp screens
- *  - Forced high-contrast pure White-on-Black Surface (zero black-on-black text!)
- *  - System BackHandler + Undo/Redo + Skip-Cuts live preview
+ * YouExplore v5.0 CapCut-inspired Pure B&W OLED Video & Audio Clip Editor:
+ *  - Large centered preview stage with expand toggle
+ *  - Transport row: Play/Pause · Split · Reverse · Undo · Redo
+ *  - Fixed CENTER vertical playhead line over a scrollable, two-finger pinch-to-zoom timeline
+ *  - Sequential NLE clip blocks: break anywhere (Split), Delete, Duplicate, Rearrange (◀ / ▶)
+ *  - Hold & drag thick white LEFT/RIGHT clip edges to resize start/end with live frame scrubbing
+ *  - Per-clip Speed (0.25×–4×), true Reverse (video frames + audio!), Volume/Mute, STFT Denoise, Stabilization
  */
 @Composable
 fun MediaEditorScreen(
@@ -180,153 +198,233 @@ fun MediaEditorScreen(
         }
     }
 
-    var durationMs by remember { mutableLongStateOf(0L) }
-    var positionMs by remember { mutableLongStateOf(0L) }
+    var sourceDurationMs by remember { mutableLongStateOf(0L) }
+    var outputPosMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
+    var previewExpanded by remember { mutableStateOf(false) }
 
-    // Multi-trim + zoom + drag-edge state
-    var segments by remember { mutableStateOf<List<TimelineSegment>>(emptyList()) }
+    // True NLE clip list (sequential, supports split, delete, dup, reorder, per-clip speed/reverse/mute!)
+    var clips by remember { mutableStateOf<List<TimelineSegment>>(emptyList()) }
     var undoStack by remember { mutableStateOf<List<List<TimelineSegment>>>(emptyList()) }
     var redoStack by remember { mutableStateOf<List<List<TimelineSegment>>>(emptyList()) }
-    var selectedSegIdx by remember { mutableIntStateOf(0) }
-    var markInMs by remember { mutableStateOf<Long?>(null) }
-    var markOutMs by remember { mutableStateOf<Long?>(null) }
-    var previewCutsOnly by remember { mutableStateOf(true) }
-    var timelineZoom by remember { mutableFloatStateOf(1f) }
-    var dragTooltip by remember { mutableStateOf<String?>(null) }
+    var selectedClipIdx by remember { mutableIntStateOf(0) }
+
+    // Timeline zoom (pixels per second, pinch 2 fingers or +/- buttons)
+    var pxPerSec by remember { mutableFloatStateOf(72f) }
     val timelineScroll = rememberScrollState()
+    val isUserScrolling by timelineScroll.interactionSource.collectIsDraggedAsState()
+    var suppressScrollSeek by remember { mutableStateOf(false) }
+    var isDraggingEdge by remember { mutableStateOf(false) }
+    var edgeTooltip by remember { mutableStateOf<String?>(null) }
 
     var filmstrip by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var waveform by remember { mutableStateOf(FloatArray(0)) }
 
-    var activeTab by remember {
-        mutableIntStateOf(
+    var activeDrawer by remember {
+        mutableStateOf(
             when (initialTab) {
-                EditorInitialTab.TRIM -> 0
-                EditorInitialTab.DENOISE -> 1
-                EditorInitialTab.STABILIZE -> if (isVideo) 2 else 0
-                EditorInitialTab.AUDIO -> if (isVideo) 3 else 2
-                EditorInitialTab.VIDEO -> if (isVideo) 4 else 0
+                EditorInitialTab.DENOISE -> EditorDrawer.DENOISE
+                EditorInitialTab.STABILIZE -> if (isVideo) EditorDrawer.STABILIZE else EditorDrawer.NONE
+                EditorInitialTab.AUDIO -> EditorDrawer.VOLUME
+                EditorInitialTab.VIDEO -> if (isVideo) EditorDrawer.MORE else EditorDrawer.NONE
+                EditorInitialTab.TRIM -> EditorDrawer.NONE
             }
         )
     }
 
+    // Audio / DSP / Export options
     var denoiseEnabled by remember { mutableStateOf(initialTab == EditorInitialTab.DENOISE) }
     var denoiseStrength by remember { mutableFloatStateOf(0.68f) }
     var denoiseMode by remember { mutableStateOf(DenoiseMode.AUTO_VOICE) }
     var normalizePeak by remember { mutableStateOf(false) }
-
-    var stabilizeEnabled by remember { mutableStateOf(isVideo && initialTab == EditorInitialTab.STABILIZE) }
-    var stabilizeStrength by remember { mutableFloatStateOf(0.65f) }
-
-    var muteAudio by remember { mutableStateOf(false) }
-    var volumeGain by remember { mutableFloatStateOf(1f) }
-    var speed by remember { mutableFloatStateOf(1f) }
     var fadeInMs by remember { mutableLongStateOf(0L) }
     var fadeOutMs by remember { mutableLongStateOf(0L) }
-    var reverseAudio by remember { mutableStateOf(false) }
     var audioFormat by remember { mutableStateOf(AudioExportFormat.M4A) }
+    var muteMaster by remember { mutableStateOf(false) }
+    var masterVolume by remember { mutableFloatStateOf(1f) }
 
+    // Video options
+    var stabilizeEnabled by remember { mutableStateOf(isVideo && initialTab == EditorInitialTab.STABILIZE) }
+    var stabilizeStrength by remember { mutableFloatStateOf(0.65f) }
     var resolution by remember { mutableStateOf(VideoResolution.ORIGINAL) }
     var codec by remember { mutableStateOf(VideoCodecChoice.H264) }
     var rotationDeg by remember { mutableIntStateOf(0) }
     var flipH by remember { mutableStateOf(false) }
-    var brightness by remember { mutableFloatStateOf(0f) }
-    var contrast by remember { mutableFloatStateOf(0f) }
-    var saturation by remember { mutableFloatStateOf(0f) }
-    var watermarkText by remember { mutableStateOf("") }
 
-    fun pushSegments(next: List<TimelineSegment>) {
-        if (next == segments) return
+    val totalOutDurMs = remember(clips) { TimelineSegmentHelper.totalOutputDurationMs(clips) }
+    val selectedClip = clips.getOrNull(selectedClipIdx)
+    val latestClips by rememberUpdatedState(clips)
+    val latestSourceDur by rememberUpdatedState(sourceDurationMs)
+    val latestUndo by rememberUpdatedState(undoStack)
+
+    val pxPerMs = with(density) { pxPerSec.dp.toPx() } / 1000f
+
+    fun pushClips(next: List<TimelineSegment>, newSelectedIdx: Int = selectedClipIdx) {
+        if (next == clips) return
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        undoStack = (undoStack + listOf(segments)).takeLast(30)
+        undoStack = (undoStack + listOf(clips)).takeLast(40)
         redoStack = emptyList()
-        segments = next
-        selectedSegIdx = selectedSegIdx.coerceIn(0, (next.size - 1).coerceAtLeast(0))
+        clips = next
+        selectedClipIdx = newSelectedIdx.coerceIn(0, (next.size - 1).coerceAtLeast(0))
     }
 
-    LaunchedEffect(denoiseEnabled, denoiseStrength, denoiseMode, volumeGain) {
+    fun seekToOutputMs(targetMs: Long, scrollTimeline: Boolean = true) {
+        val clamped = targetMs.coerceIn(0L, totalOutDurMs.coerceAtLeast(0L))
+        outputPosMs = clamped
+        val mapped = TimelineSegmentHelper.mapOutputToSource(clips, clamped)
+        if (mapped != null) {
+            selectedClipIdx = mapped.clipIndex
+            player.seekTo(mapped.sourceMs)
+        }
+        if (scrollTimeline && pxPerMs > 0f && !isUserScrolling) {
+            val targetPx = (clamped * pxPerMs).roundToInt().coerceIn(0, timelineScroll.maxValue)
+            scope.launch {
+                suppressScrollSeek = true
+                timelineScroll.scrollTo(targetPx)
+                suppressScrollSeek = false
+            }
+        }
+    }
+
+    // Keep audio processor synced with active clip & master controls
+    LaunchedEffect(denoiseEnabled, denoiseStrength, denoiseMode, masterVolume, muteMaster, selectedClip) {
         liveProcessor.denoiseEnabled = denoiseEnabled
         liveProcessor.denoiseStrength = denoiseStrength
         liveProcessor.denoiseMode = denoiseMode
-        liveProcessor.volumeGain = if (muteAudio) 0f else volumeGain
+        val clipVol = if (selectedClip?.muted == true) 0f else (selectedClip?.volume ?: 1f)
+        liveProcessor.volumeGain = if (muteMaster) 0f else (masterVolume * clipVol).coerceIn(0f, 3f)
     }
-    LaunchedEffect(muteAudio) { player.volume = if (muteAudio) 0f else 1f }
+    LaunchedEffect(muteMaster, selectedClip?.muted) {
+        player.volume = if (muteMaster || selectedClip?.muted == true) 0f else 1f
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     val d = player.duration.coerceAtLeast(0L)
-                    if (d > 0L && durationMs == 0L) {
-                        durationMs = d
-                        segments = TimelineSegmentHelper.fullRange(d)
+                    if (d > 0L && sourceDurationMs == 0L) {
+                        sourceDurationMs = d
+                        clips = TimelineSegmentHelper.fullRange(d)
+                        // Fit short clips generously & long clips readably
+                        pxPerSec = (280f / (d / 1000f).coerceAtLeast(1f)).coerceIn(28f, 180f)
                     }
                 }
             }
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (!playing && latestClips.getOrNull(selectedClipIdx)?.reverse == true) return
+                isPlaying = playing
+            }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener); player.release() }
     }
 
-    LaunchedEffect(isPlaying, previewCutsOnly, segments) {
-        while (isActive && isPlaying) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            positionMs = pos
-            if (previewCutsOnly && durationMs > 0L && (segments.any { !it.keep } || segments.size > 1)) {
-                val jumpTo = TimelineSegmentHelper.nextKeptPositionIfOmitted(pos, durationMs, segments)
-                if (jumpTo != null) {
-                    if (jumpTo >= durationMs - 80L) player.pause()
-                    else { player.seekTo(jumpTo); positionMs = jumpTo }
-                }
-            }
-            delay(85L)
-        }
-    }
-
     LaunchedEffect(uri, isVideo) {
-        if (isVideo) filmstrip = VideoToolsEngine.extractFilmstrip(context, uri, frameCount = 18)
-        waveform = AudioToolsEngine.extractWaveform(context, uri, barCount = 120)
+        if (isVideo) filmstrip = VideoToolsEngine.extractFilmstrip(context, uri, frameCount = 24)
+        waveform = AudioToolsEngine.extractWaveform(context, uri, barCount = 140)
     }
 
-    LaunchedEffect(timelineZoom) {
-        if (durationMs > 0L && timelineZoom > 1f) {
-            val frac = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-            val target = (timelineScroll.maxValue * frac).roundToInt()
-            timelineScroll.animateScrollTo(target)
+    // Timeline manual scroll -> scrub center playhead live!
+    LaunchedEffect(timelineScroll.value, isUserScrolling, isDraggingEdge, pxPerMs, clips) {
+        if (isDraggingEdge || suppressScrollSeek) return@LaunchedEffect
+        if (isUserScrolling && pxPerMs > 0f && clips.isNotEmpty()) {
+            if (isPlaying) { isPlaying = false; player.pause() }
+            val outMs = (timelineScroll.value / pxPerMs).toLong().coerceIn(0L, totalOutDurMs)
+            outputPosMs = outMs
+            val mapped = TimelineSegmentHelper.mapOutputToSource(clips, outMs)
+            if (mapped != null) {
+                selectedClipIdx = mapped.clipIndex
+                player.seekTo(mapped.sourceMs)
+            }
         }
     }
 
-    val keptRanges = remember(durationMs, segments) { TimelineSegmentHelper.resolveKeptRanges(durationMs, segments) }
-    val outputDurMs = remember(keptRanges, speed) { (keptRanges.sumOf { it.second - it.first } / speed.coerceAtLeast(0.25f)).toLong() }
+    // Playback engine driving center playhead across rearranged clips, per-clip speed & reverse!
+    LaunchedEffect(isPlaying, clips, muteMaster) {
+        if (!isPlaying || clips.isEmpty()) return@LaunchedEffect
+        var lastTick = System.currentTimeMillis()
+        while (isActive && isPlaying) {
+            val now = System.currentTimeMillis()
+            val dt = (now - lastTick).coerceIn(16L, 120L)
+            lastTick = now
 
-    fun startMainExport(extractAudioOnly: Boolean = false) {
+            val curOut = (outputPosMs + dt)
+            if (curOut >= totalOutDurMs) {
+                player.pause()
+                isPlaying = false
+                seekToOutputMs(0L, scrollTimeline = true)
+                break
+            }
+
+            val mapped = TimelineSegmentHelper.mapOutputToSource(clips, curOut) ?: break
+            val clipChanged = mapped.clipIndex != selectedClipIdx
+            selectedClipIdx = mapped.clipIndex
+            outputPosMs = curOut
+            player.volume = if (muteMaster || mapped.clip.muted) 0f else mapped.clip.volume.coerceIn(0f, 1f)
+
+            if (mapped.clip.reverse) {
+                // Step frames smoothly backwards on reversed clips during preview
+                if (player.isPlaying) player.pause()
+                player.seekTo(mapped.sourceMs)
+            } else {
+                player.setPlaybackSpeed(mapped.clip.speed.coerceIn(0.25f, 4f))
+                if (clipChanged || abs(player.currentPosition - mapped.sourceMs) > 220L) {
+                    player.seekTo(mapped.sourceMs)
+                }
+                if (!player.isPlaying) player.play()
+            }
+
+            if (pxPerMs > 0f && !isUserScrolling && !isDraggingEdge) {
+                suppressScrollSeek = true
+                timelineScroll.scrollTo((curOut * pxPerMs).roundToInt().coerceIn(0, timelineScroll.maxValue))
+                suppressScrollSeek = false
+            }
+            delay(50L)
+        }
+    }
+
+    fun startExport(extractAudioOnly: Boolean = false) {
+        if (clips.isEmpty()) return
         val base = displayName.substringBeforeLast('.').ifBlank { "YouExplore" }
         val stamps = Formatters.fileStamp()
+        val hasReverse = clips.any { it.reverse }
         val jobTitle = when {
             extractAudioOnly -> "Extracting audio"
-            isVideo && stabilizeEnabled && denoiseEnabled -> "Stabilizing + Denoising"
+            hasReverse && isVideo -> "Reversing + Exporting"
             isVideo && stabilizeEnabled -> "Stabilizing video"
             denoiseEnabled -> "Removing noise"
             else -> if (isVideo) "Exporting video" else "Exporting audio"
         }
-        val jobId = exportJobs.startJob(jobTitle, "${keptRanges.size} trim(s) · Preparing…")
+        val jobId = exportJobs.startJob(jobTitle, "${clips.size} clip(s) · Preparing…")
         Toast.makeText(context, "$jobTitle in background…", Toast.LENGTH_SHORT).show()
         onBack()
         appScope.launch(Dispatchers.IO) {
             val res = if (isVideo && !extractAudioOnly) {
                 val outFile = File(context.cacheDir, "${base}_youexplore_$stamps.mp4")
                 VideoToolsEngine.exportVideo(
-                    context, uri,
-                    VideoEditParams(
-                        segments = segments, totalDurationMs = durationMs, muteAudio = muteAudio,
-                        volumeGain = volumeGain, speed = speed, fadeInMs = fadeInMs, fadeOutMs = fadeOutMs,
-                        denoiseEnabled = denoiseEnabled, denoiseStrength = denoiseStrength, denoiseMode = denoiseMode,
-                        stabilizeEnabled = stabilizeEnabled, stabilizeStrength = stabilizeStrength,
-                        rotationDeg = rotationDeg, flipH = flipH, resolution = resolution, codec = codec,
-                        brightness = brightness, contrast = contrast, saturation = saturation, watermarkText = watermarkText
-                    ), outFile, { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
+                    context = context,
+                    inputUri = uri,
+                    params = VideoEditParams(
+                        segments = clips,
+                        totalDurationMs = sourceDurationMs,
+                        muteAudio = muteMaster,
+                        volumeGain = masterVolume,
+                        speed = 1f,
+                        fadeInMs = fadeInMs,
+                        fadeOutMs = fadeOutMs,
+                        denoiseEnabled = denoiseEnabled,
+                        denoiseStrength = denoiseStrength,
+                        denoiseMode = denoiseMode,
+                        stabilizeEnabled = stabilizeEnabled,
+                        stabilizeStrength = stabilizeStrength,
+                        rotationDeg = rotationDeg,
+                        flipH = flipH,
+                        resolution = resolution,
+                        codec = codec
+                    ),
+                    outputFile = outFile,
+                    onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
                 ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, "video/mp4", "YouExplore"); f.delete(); s }
             } else {
                 val ext = if (extractAudioOnly) "m4a" else audioFormat.ext
@@ -334,22 +432,39 @@ fun MediaEditorScreen(
                 val outFile = File(context.cacheDir, "${base}_youexplore_$stamps.$ext")
                 if (extractAudioOnly) {
                     VideoToolsEngine.exportVideo(
-                        context, uri,
-                        VideoEditParams(
-                            segments = segments, totalDurationMs = durationMs,
-                            denoiseEnabled = denoiseEnabled, denoiseStrength = denoiseStrength,
-                            denoiseMode = denoiseMode, volumeGain = volumeGain, extractAudioOnly = true
-                        ), outFile, { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
+                        context = context,
+                        inputUri = uri,
+                        params = VideoEditParams(
+                            segments = clips,
+                            totalDurationMs = sourceDurationMs,
+                            denoiseEnabled = denoiseEnabled,
+                            denoiseStrength = denoiseStrength,
+                            denoiseMode = denoiseMode,
+                            volumeGain = masterVolume,
+                            extractAudioOnly = true
+                        ),
+                        outputFile = outFile,
+                        onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
                     ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, mime, "YouExplore"); f.delete(); s }
                 } else {
                     AudioToolsEngine.exportAudio(
-                        context, uri,
-                        AudioEditParams(
-                            segments = segments, totalDurationMs = durationMs, speed = speed, volumeGain = volumeGain,
-                            fadeInMs = fadeInMs, fadeOutMs = fadeOutMs, denoiseEnabled = denoiseEnabled,
-                            denoiseStrength = denoiseStrength, denoiseMode = denoiseMode, reverseAudio = reverseAudio,
-                            normalizePeak = normalizePeak, format = audioFormat
-                        ), outFile, { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
+                        context = context,
+                        inputUri = uri,
+                        params = AudioEditParams(
+                            segments = clips,
+                            totalDurationMs = sourceDurationMs,
+                            speed = 1f,
+                            volumeGain = masterVolume,
+                            fadeInMs = fadeInMs,
+                            fadeOutMs = fadeOutMs,
+                            denoiseEnabled = denoiseEnabled,
+                            denoiseStrength = denoiseStrength,
+                            denoiseMode = denoiseMode,
+                            normalizePeak = normalizePeak,
+                            format = audioFormat
+                        ),
+                        outputFile = outFile,
+                        onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
                     ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, mime, "YouExplore"); f.delete(); s }
                 }
             }
@@ -360,182 +475,604 @@ fun MediaEditorScreen(
         }
     }
 
-    fun startSplitExport() {
-        if (keptRanges.size < 2) {
-            Toast.makeText(context, "Keep 2+ trims first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val base = displayName.substringBeforeLast('.').ifBlank { "Clip" }
-        val jobId = exportJobs.startJob("Exporting ${keptRanges.size} clips", "Starting…")
-        Toast.makeText(context, "Exporting ${keptRanges.size} separate clips…", Toast.LENGTH_SHORT).show()
-        appScope.launch(Dispatchers.IO) {
-            val outDir = File(context.cacheDir, "splits_${System.currentTimeMillis()}")
-            val res = if (isVideo) VideoToolsEngine.splitVideo(context, uri, keptRanges, outDir, base) { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-            else AudioToolsEngine.splitAudio(context, uri, keptRanges, outDir, base) { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-            res.onSuccess { files ->
-                var lastUri: Uri? = null
-                val mime = if (isVideo) "video/mp4" else "audio/mp4"
-                files.forEach { f -> lastUri = MediaSaver.saveFileToMediaStore(context, f, f.name, mime, "YouExplore"); f.delete() }
-                exportJobs.completeJob(jobId, outputUri = lastUri, subtitle = "Saved ${files.size} clips")
-            }.onFailure { err -> exportJobs.failJob(jobId, err.message ?: "Split failed") }
-        }
-    }
-
-    val tabs = if (isVideo) listOf("Trims", "Denoise", "Stab", "Audio", "Video") else listOf("Trims", "Denoise", "Audio")
-
-    // Always force pure White-on-Black inside the dark media studio!
+    // Pure Black & White OLED Studio Surface
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Minimal read-only header
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(displayName.substringBeforeLast('.'), style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${Formatters.durationPrecise(durationMs)} → ${Formatters.durationPrecise(outputDurMs)} · ${keptRanges.size} kept", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA3A3A3))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Minimal Top Bar (Back · Title · Export!)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
                 }
-                if (dragTooltip != null) {
-                    Surface(color = Color.White, shape = CircleShape) {
-                        Text(dragTooltip!!, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.Black, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    }
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        displayName.substringBeforeLast('.'),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${clips.size} clip${if (clips.size == 1) "" else "s"} · ${Formatters.durationPrecise(totalOutDurMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF999999),
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = { startExport(extractAudioOnly = false) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Icon(Icons.Rounded.FileUpload, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Export", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
-            // Preview Stage
+            // Large Centered Preview Stage (like reference screenshot!)
             Box(
-                modifier = Modifier.fillMaxWidth().height(if (isVideo) 195.dp else 100.dp)
-                    .padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF0E0E0E))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                    .clickable { if (player.isPlaying) player.pause() else player.play() },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = if (previewExpanded) 8.dp else 20.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0B0B0B))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (isPlaying) {
+                            isPlaying = false; player.pause()
+                        } else {
+                            if (outputPosMs >= totalOutDurMs - 60L) seekToOutputMs(0L)
+                            isPlaying = true
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 if (isVideo) {
-                    AndroidView(factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize())
+                    AndroidView(
+                        factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = false } },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 } else {
-                    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp).pointerInput(durationMs) {
-                        detectTapGestures { o ->
-                            if (durationMs > 0) {
-                                val t = ((o.x / size.width).coerceIn(0f, 1f) * durationMs).toLong()
-                                player.seekTo(t); positionMs = t
-                            }
-                        }
-                    }) {
-                        val bars = if (waveform.isNotEmpty()) waveform else FloatArray(52) { 0.3f }
-                        val wStep = size.width / bars.size
-                        val prog = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                    // Clean high-contrast audio stage showing active clip waveform slice
+                    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 32.dp)) {
+                        val bars = if (waveform.isNotEmpty()) waveform else FloatArray(72) { 0.35f }
+                        val step = size.width / bars.size
+                        val mapped = TimelineSegmentHelper.mapOutputToSource(clips, outputPosMs)
+                        val srcProg = if (sourceDurationMs > 0 && mapped != null) (mapped.sourceMs.toFloat() / sourceDurationMs).coerceIn(0f, 1f) else 0f
                         bars.forEachIndexed { idx, amp ->
                             val frac = idx.toFloat() / bars.size
-                            val h = (size.height * amp).coerceAtLeast(4f)
-                            drawRoundRect(if (frac <= prog) Color.White else Color.White.copy(alpha = 0.22f), Offset(idx * wStep + 1.5f, (size.height - h) / 2f), Size((wStep - 3f).coerceAtLeast(1.5f), h), CornerRadius(3f))
+                            val h = (size.height * amp).coerceAtLeast(6f)
+                            drawRoundRect(
+                                color = if (abs(frac - srcProg) < 0.015f) Color.White else if (frac <= srcProg) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                                topLeft = Offset(idx * step + 1.5f, (size.height - h) / 2f),
+                                size = Size((step - 3f).coerceAtLeast(2f), h),
+                                cornerRadius = CornerRadius(4f)
+                            )
                         }
+                    }
+                }
+
+                // Active clip status micro-badges (REV / Speed / Muted)
+                if (selectedClip != null && (selectedClip.reverse || abs(selectedClip.speed - 1f) > 0.02f || selectedClip.muted)) {
+                    Row(
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (selectedClip.reverse) {
+                            Surface(color = Color.White, contentColor = Color.Black, shape = CircleShape) {
+                                Text("REV", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+                        if (abs(selectedClip.speed - 1f) > 0.02f) {
+                            Surface(color = Color.Black.copy(alpha = 0.78f), contentColor = Color.White, shape = CircleShape, modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.5f), CircleShape)) {
+                                Text(String.format(Locale.US, "%.2f×", selectedClip.speed), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+                        if (selectedClip.muted) {
+                            Surface(color = Color.Black.copy(alpha = 0.78f), contentColor = Color.White, shape = CircleShape, modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.5f), CircleShape)) {
+                                Text("MUTE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Edge drag IN/OUT tooltip
+                if (edgeTooltip != null) {
+                    Surface(
+                        color = Color.White,
+                        contentColor = Color.Black,
+                        shape = CircleShape,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                    ) {
+                        Text(
+                            edgeTooltip!!,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // Expand / Shrink preview icon (bottom-right like screenshot!)
+                Surface(
+                    color = Color.Black.copy(alpha = 0.6f),
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(34.dp).clickable { previewExpanded = !previewExpanded }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(if (previewExpanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull, "Expand", modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            // Transport Row: Play/Pause · Split · Reverse  |  Undo · Redo  (just like screenshot!)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = {
+                        if (isPlaying) { isPlaying = false; player.pause() }
+                        else {
+                            if (outputPosMs >= totalOutDurMs - 60L) seekToOutputMs(0L)
+                            isPlaying = true
+                        }
+                    }) {
+                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(28.dp))
+                    }
+                    IconButton(onClick = {
+                        val (next, sel) = TimelineSegmentHelper.splitClipAtOutputMs(clips, outputPosMs)
+                        if (next.size > clips.size) pushClips(next, sel)
+                        else Toast.makeText(context, "Move playhead inside a clip to split", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.CallSplit, "Split", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = {
+                        if (selectedClip != null) pushClips(TimelineSegmentHelper.toggleClipReverse(clips, selectedClipIdx))
+                    }) {
+                        Icon(
+                            Icons.Rounded.FastRewind,
+                            "Reverse Clip",
+                            tint = if (selectedClip?.reverse == true) Color.Black else Color.White,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selectedClip?.reverse == true) Color.White else Color.Transparent)
+                                .padding(4.dp)
+                                .size(20.dp)
+                        )
+                    }
+                }
 
-            // Scrollable Panel (Trim Queue / Denoise / Stabilize / Audio / Video)
-            Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when (tabs.getOrElse(activeTab) { "Trims" }) {
-                    "Trims" -> {
-                        if (markInMs != null || markOutMs != null) {
-                            val lo = minOf(markInMs ?: 0L, markOutMs ?: durationMs)
-                            val hi = maxOf(markInMs ?: 0L, markOutMs ?: durationMs)
-                            GlassCard(cornerRadius = 14.dp, containerColor = Color(0xFF1A1A1A)) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("[ ${Formatters.durationPrecise(lo)} → ${Formatters.durationPrecise(hi)} ]", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Surface(color = Color.White, shape = CircleShape, modifier = Modifier.clickable {
-                                            pushSegments(TimelineSegmentHelper.addKeepRange(segments, lo, hi, durationMs))
-                                            markInMs = null; markOutMs = null
-                                        }) { Text("+ KEEP", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.Black, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) }
-                                        Surface(color = Color(0xFF2B2B2B), shape = CircleShape, modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.4f), CircleShape).clickable {
-                                            pushSegments(TimelineSegmentHelper.addOmitRange(segments, lo, hi, durationMs))
-                                            markInMs = null; markOutMs = null
-                                        }) { Text("− OMIT", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) }
+                // Quick Zoom Pills (− / 1× / +) so one-hand zoom works alongside 2-finger pinch!
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(color = Color(0xFF1A1A1A), shape = CircleShape, modifier = Modifier.size(26.dp).clickable { pxPerSec = (pxPerSec * 0.72f).coerceIn(22f, 360f) }) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Remove, "Zoom Out", tint = Color.White, modifier = Modifier.size(14.dp)) }
+                    }
+                    Text(
+                        "${((pxPerSec / 72f) * 10).roundToInt() / 10f}×",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB3B3B3)
+                    )
+                    Surface(color = Color(0xFF1A1A1A), shape = CircleShape, modifier = Modifier.size(26.dp).clickable { pxPerSec = (pxPerSec * 1.4f).coerceIn(22f, 360f) }) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Zoom In", tint = Color.White, modifier = Modifier.size(14.dp)) }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        enabled = undoStack.isNotEmpty(),
+                        onClick = {
+                            redoStack = redoStack + listOf(clips)
+                            clips = undoStack.last()
+                            undoStack = undoStack.dropLast(1)
+                            selectedClipIdx = selectedClipIdx.coerceIn(0, (clips.size - 1).coerceAtLeast(0))
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Undo, "Undo", tint = if (undoStack.isNotEmpty()) Color.White else Color(0xFF4A4A4A))
+                    }
+                    IconButton(
+                        enabled = redoStack.isNotEmpty(),
+                        onClick = {
+                            undoStack = undoStack + listOf(clips)
+                            clips = redoStack.last()
+                            redoStack = redoStack.dropLast(1)
+                            selectedClipIdx = selectedClipIdx.coerceIn(0, (clips.size - 1).coerceAtLeast(0))
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Redo, "Redo", tint = if (redoStack.isNotEmpty()) Color.White else Color(0xFF4A4A4A))
+                    }
+                }
+            }
+
+            // Center Timecode Pill (matches screenshot!)
+            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
+                Surface(color = Color(0xFF1A1A1A), shape = CircleShape) {
+                    Text(
+                        "${Formatters.duration(outputPosMs)} / ${Formatters.duration(totalOutDurMs)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // CENTER-LOCKED PLAYHEAD + PINCH-TO-ZOOM + SEQUENTIAL MULTI-CLIP TIMELINE!
+            if (!previewExpanded) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(106.dp)
+                        .background(Color(0xFF0A0A0A))
+                        // Multi-touch pinch zoom ONLY consumes when 2+ fingers are down!
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val zoom = event.calculateZoom()
+                                        if (zoom != 1f && abs(zoom - 1f) > 0.005f) {
+                                            pxPerSec = (pxPerSec * zoom).coerceIn(22f, 360f)
+                                            event.changes.forEach { it.consume() }
+                                        }
                                     }
-                                }
+                                } while (event.changes.any { it.pressed })
                             }
                         }
+                ) {
+                    val halfViewportDp = maxWidth / 2f
 
-                        segments.forEachIndexed { idx, seg ->
-                            val isSel = idx == selectedSegIdx
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(timelineScroll, enabled = !isDraggingEdge),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Spacer(Modifier.width(halfViewportDp))
+
+                        Column(modifier = Modifier.fillMaxHeight()) {
+                            // Time Ruler Ticks
+                            val rulerWidthDp = ((totalOutDurMs / 1000f) * pxPerSec).dp.coerceAtLeast(1.dp)
+                            val majorSec = when {
+                                pxPerSec >= 130f -> 1
+                                pxPerSec >= 60f -> 2
+                                pxPerSec >= 32f -> 5
+                                else -> 10
+                            }
+                            Canvas(modifier = Modifier.width(rulerWidthDp).height(18.dp)) {
+                                val totalSec = (totalOutDurMs / 1000L).toInt().coerceAtLeast(1)
+                                for (s in 0..totalSec) {
+                                    val x = s * 1000f * pxPerMs
+                                    val isMajor = s % majorSec == 0
+                                    drawLine(
+                                        color = if (isMajor) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.25f),
+                                        start = Offset(x, if (isMajor) 4f else 9f),
+                                        end = Offset(x, size.height),
+                                        strokeWidth = if (isMajor) 2f else 1.2f
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+
+                            // Sequential Clip Blocks (end-to-end in exact user-rearranged order!)
                             Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-                                    .background(if (!seg.keep) Color(0xFF0E0E0E) else if (isSel) Color(0xFF1E1E1E) else Color(0xFF141414))
-                                    .border(if (isSel) 1.5.dp else 0.8.dp, if (seg.keep) Color.White.copy(alpha = if (isSel) 0.9f else 0.25f) else Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp))
-                                    .clickable { selectedSegIdx = idx; player.seekTo(seg.startMs); positionMs = seg.startMs }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier.height(68.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    color = if (seg.keep) Color.White else Color.Transparent, shape = CircleShape,
-                                    modifier = Modifier.border(0.9.dp, Color.White.copy(alpha = if (seg.keep) 1f else 0.4f), CircleShape)
-                                        .clickable { pushSegments(TimelineSegmentHelper.toggleKeep(segments, idx)) }
-                                ) {
-                                    Text(if (seg.keep) "KEEP" else "OMIT", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp), color = if (seg.keep) Color.Black else Color.Gray, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "#${idx + 1}  ${Formatters.durationPrecise(seg.startMs)} – ${Formatters.durationPrecise(seg.endMs)}",
-                                        style = MaterialTheme.typography.labelMedium.copy(textDecoration = if (!seg.keep) TextDecoration.LineThrough else TextDecoration.None),
-                                        color = if (seg.keep) Color.White else Color.Gray, maxLines = 1
-                                    )
-                                    Text("Hold & drag timeline edges to resize", style = MaterialTheme.typography.labelSmall, color = Color(0xFF737373), maxLines = 1)
-                                }
-                                if (segments.size > 1) {
-                                    IconButton(onClick = { pushSegments(TimelineSegmentHelper.removeSegment(segments, idx, durationMs)) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Rounded.Close, "Delete", tint = Color(0xFF888888), modifier = Modifier.size(16.dp))
+                                clips.forEachIndexed { idx, clip ->
+                                    key(clip.id) {
+                                        val isSel = idx == selectedClipIdx
+                                        val clipWidthDp = ((clip.outputDurationMs / 1000f) * pxPerSec).dp.coerceAtLeast(4.dp)
+                                        val startSnap by rememberUpdatedState(clip)
+                                        val selIdx = idx
+                                        val clipFrameSubset = remember(filmstrip, sourceDurationMs, clip.startMs, clip.endMs, clip.reverse) {
+                                            if (filmstrip.isEmpty() || sourceDurationMs <= 0L) emptyList()
+                                            else {
+                                                val sFrac = (clip.startMs.toFloat() / sourceDurationMs).coerceIn(0f, 1f)
+                                                val eFrac = (clip.endMs.toFloat() / sourceDurationMs).coerceIn(sFrac, 1f)
+                                                val i0 = (sFrac * filmstrip.lastIndex).toInt().coerceIn(0, filmstrip.lastIndex)
+                                                val i1 = (eFrac * filmstrip.lastIndex).toInt().coerceIn(i0, filmstrip.lastIndex)
+                                                val sub = filmstrip.subList(i0, i1 + 1)
+                                                if (clip.reverse) sub.reversed() else sub
+                                            }
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .width(clipWidthDp)
+                                                .fillMaxHeight()
+                                                .padding(horizontal = 1.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF1A1A1A))
+                                                .border(
+                                                    width = if (isSel) 2.2.dp else 0.8.dp,
+                                                    color = if (isSel) Color.White else Color.White.copy(alpha = 0.28f),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                )
+                                                .pointerInput(clip.id) {
+                                                    detectTapGestures {
+                                                        selectedClipIdx = selIdx
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        val startOut = TimelineSegmentHelper.clipOutputStartMs(latestClips, selIdx)
+                                                        seekToOutputMs(startOut + clip.outputDurationMs / 2L, scrollTimeline = false)
+                                                    }
+                                                }
+                                        ) {
+                                            // Clip Filmstrip / Waveform
+                                            if (isVideo && clipFrameSubset.isNotEmpty()) {
+                                                val shown = clipFrameSubset.take(10)
+                                                Row(modifier = Modifier.fillMaxSize()) {
+                                                    shown.forEach { bmp ->
+                                                        Image(
+                                                            bitmap = bmp.asImageBitmap(),
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 8.dp)) {
+                                                    val bars = if (waveform.isNotEmpty()) waveform else FloatArray(40) { 0.3f }
+                                                    val sFrac = if (sourceDurationMs > 0) (clip.startMs.toFloat() / sourceDurationMs).coerceIn(0f, 1f) else 0f
+                                                    val eFrac = if (sourceDurationMs > 0) (clip.endMs.toFloat() / sourceDurationMs).coerceIn(sFrac, 1f) else 1f
+                                                    val i0 = (sFrac * bars.lastIndex).toInt().coerceIn(0, bars.lastIndex)
+                                                    val i1 = (eFrac * bars.lastIndex).toInt().coerceIn(i0, bars.lastIndex)
+                                                    val slice = bars.copyOfRange(i0, i1 + 1).let { if (clip.reverse) it.reversedArray() else it }
+                                                    val step = size.width / slice.size.coerceAtLeast(1)
+                                                    slice.forEachIndexed { bi, amp ->
+                                                        val h = (size.height * amp).coerceAtLeast(4f)
+                                                        drawRect(
+                                                            color = if (clip.muted) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.55f),
+                                                            topLeft = Offset(bi * step + 1f, (size.height - h) / 2f),
+                                                            size = Size((step - 1.5f).coerceAtLeast(1f), h)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            // Compact clip label pill inside clip
+                                            if (clipWidthDp >= 44.dp) {
+                                                Surface(
+                                                    color = Color.Black.copy(alpha = 0.72f),
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    modifier = Modifier.align(Alignment.TopStart).padding(start = if (isSel) 15.dp else 4.dp, top = 4.dp)
+                                                ) {
+                                                    val tag = buildString {
+                                                        append(Formatters.duration(clip.outputDurationMs))
+                                                        if (clip.reverse) append(" · R")
+                                                        if (abs(clip.speed - 1f) > 0.02f) append(String.format(Locale.US, " · %.1f×", clip.speed))
+                                                    }
+                                                    Text(tag, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = Color.White, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                                }
+                                            }
+
+                                            // Hold & Slide LEFT Edge Handle (resizes startMs/endMs!)
+                                            if (isSel) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .width(20.dp)
+                                                        .fillMaxHeight()
+                                                        .pointerInput(clip.id, pxPerMs, latestSourceDur) {
+                                                            var snapshot: List<TimelineSegment> = emptyList()
+                                                            var startVal = 0L
+                                                            var dragAccumMs = 0f
+                                                            detectHorizontalDragGestures(
+                                                                onDragStart = {
+                                                                    snapshot = latestClips
+                                                                    startVal = if (startSnap.reverse) startSnap.endMs else startSnap.startMs
+                                                                    dragAccumMs = 0f
+                                                                    isDraggingEdge = true
+                                                                    if (isPlaying) { isPlaying = false; player.pause() }
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                },
+                                                                onDragEnd = {
+                                                                    isDraggingEdge = false
+                                                                    edgeTooltip = null
+                                                                    if (latestClips != snapshot) {
+                                                                        undoStack = (latestUndo + listOf(snapshot)).takeLast(40)
+                                                                        redoStack = emptyList()
+                                                                    }
+                                                                },
+                                                                onDragCancel = { isDraggingEdge = false; edgeTooltip = null },
+                                                                onHorizontalDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    if (pxPerMs <= 0f) return@detectHorizontalDragGestures
+                                                                    val spd = startSnap.speed.coerceIn(0.25f, 4f)
+                                                                    dragAccumMs += (dragAmount / pxPerMs) * spd
+                                                                    val updated = if (startSnap.reverse) {
+                                                                        val targetEnd = (startVal - dragAccumMs).toLong()
+                                                                        player.seekTo(targetEnd.coerceIn(0L, latestSourceDur))
+                                                                        edgeTooltip = "IN ${Formatters.durationPrecise(targetEnd.coerceIn(0L, latestSourceDur))}"
+                                                                        TimelineSegmentHelper.resizeClipEnd(latestClips, selIdx, targetEnd, latestSourceDur)
+                                                                    } else {
+                                                                        val targetStart = (startVal + dragAccumMs).toLong()
+                                                                        player.seekTo(targetStart.coerceIn(0L, latestSourceDur))
+                                                                        edgeTooltip = "IN ${Formatters.durationPrecise(targetStart.coerceIn(0L, latestSourceDur))}"
+                                                                        TimelineSegmentHelper.resizeClipStart(latestClips, selIdx, targetStart)
+                                                                    }
+                                                                    clips = updated
+                                                                }
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.width(11.dp).fillMaxHeight().background(Color.White),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(modifier = Modifier.width(2.dp).height(20.dp).background(Color.Black))
+                                                    }
+                                                }
+
+                                                // Hold & Slide RIGHT Edge Handle (resizes endMs/startMs!)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterEnd)
+                                                        .width(20.dp)
+                                                        .fillMaxHeight()
+                                                        .pointerInput(clip.id, pxPerMs, latestSourceDur) {
+                                                            var snapshot: List<TimelineSegment> = emptyList()
+                                                            var endVal = 0L
+                                                            var dragAccumMs = 0f
+                                                            detectHorizontalDragGestures(
+                                                                onDragStart = {
+                                                                    snapshot = latestClips
+                                                                    endVal = if (startSnap.reverse) startSnap.startMs else startSnap.endMs
+                                                                    dragAccumMs = 0f
+                                                                    isDraggingEdge = true
+                                                                    if (isPlaying) { isPlaying = false; player.pause() }
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                },
+                                                                onDragEnd = {
+                                                                    isDraggingEdge = false
+                                                                    edgeTooltip = null
+                                                                    if (latestClips != snapshot) {
+                                                                        undoStack = (latestUndo + listOf(snapshot)).takeLast(40)
+                                                                        redoStack = emptyList()
+                                                                    }
+                                                                },
+                                                                onDragCancel = { isDraggingEdge = false; edgeTooltip = null },
+                                                                onHorizontalDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    if (pxPerMs <= 0f) return@detectHorizontalDragGestures
+                                                                    val spd = startSnap.speed.coerceIn(0.25f, 4f)
+                                                                    dragAccumMs += (dragAmount / pxPerMs) * spd
+                                                                    val updated = if (startSnap.reverse) {
+                                                                        val targetStart = (endVal - dragAccumMs).toLong()
+                                                                        player.seekTo(targetStart.coerceIn(0L, latestSourceDur))
+                                                                        edgeTooltip = "OUT ${Formatters.durationPrecise(targetStart.coerceIn(0L, latestSourceDur))}"
+                                                                        TimelineSegmentHelper.resizeClipStart(latestClips, selIdx, targetStart)
+                                                                    } else {
+                                                                        val targetEnd = (endVal + dragAccumMs).toLong()
+                                                                        player.seekTo(targetEnd.coerceIn(0L, latestSourceDur))
+                                                                        edgeTooltip = "OUT ${Formatters.durationPrecise(targetEnd.coerceIn(0L, latestSourceDur))}"
+                                                                        TimelineSegmentHelper.resizeClipEnd(latestClips, selIdx, targetEnd, latestSourceDur)
+                                                                    }
+                                                                    clips = updated
+                                                                }
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.CenterEnd
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.width(11.dp).fillMaxHeight().background(Color.White),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(modifier = Modifier.width(2.dp).height(20.dp).background(Color.Black))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (keptRanges.size >= 2) {
-                            OutlinedButton(onClick = { startSplitExport() }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Rounded.ContentCut, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Export ${keptRanges.size} Separate Clips", color = Color.White)
-                            }
-                        }
+                        Spacer(Modifier.width(halfViewportDp))
                     }
 
-                    "Denoise" -> GlassCard(cornerRadius = 18.dp, containerColor = Color(0xFF141414)) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Fixed Center Vertical White Playhead Line (signature look from screenshot!)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .width(2.5.dp)
+                            .fillMaxHeight()
+                            .background(Color.White)
+                    )
+                }
+            }
+
+            // Expandable Contextual Parameter Drawer (Speed / Volume / Denoise / Stab / More)
+            AnimatedVisibility(visible = activeDrawer != EditorDrawer.NONE) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF111111))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (activeDrawer) {
+                        EditorDrawer.SPEED -> if (selectedClip != null) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.NoiseAware, null, tint = Color.White)
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text("STFT Noise Removal", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                                        Text("Toggle ON & press Play to A/B hear", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA3A3A3))
-                                    }
+                                Text("CLIP #${selectedClipIdx + 1} SPEED", style = MaterialTheme.typography.labelMedium, color = Color(0xFFB3B3B3))
+                                Text(String.format(Locale.US, "%.2f×", selectedClip.speed), style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { sp ->
+                                    FilterChipPill(
+                                        label = "${sp}×".replace(".0×", "×"),
+                                        selected = abs(selectedClip.speed - sp) < 0.03f,
+                                        onClick = { pushClips(TimelineSegmentHelper.updateClipSpeed(clips, selectedClipIdx, sp)) }
+                                    )
                                 }
+                            }
+                            EditorSlider("Speed", selectedClip.speed, 0.25f..4f, String.format(Locale.US, "%.2f×", selectedClip.speed)) {
+                                clips = TimelineSegmentHelper.updateClipSpeed(clips, selectedClipIdx, it)
+                            }
+                            OutlinedButton(
+                                onClick = { pushClips(TimelineSegmentHelper.applySpeedAll(clips, selectedClip.speed)) },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(34.dp)
+                            ) {
+                                Text("Apply ${String.format(Locale.US, "%.2f×", selectedClip.speed)} to All Clips", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            }
+                        }
+                        EditorDrawer.VOLUME -> if (selectedClip != null) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChipPill(
+                                        label = if (selectedClip.muted) "Clip Muted" else "Mute Clip",
+                                        selected = selectedClip.muted,
+                                        leadingIcon = if (selectedClip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        onClick = { pushClips(TimelineSegmentHelper.toggleClipMute(clips, selectedClipIdx)) }
+                                    )
+                                    FilterChipPill("Mute All", muteMaster, { muteMaster = !muteMaster })
+                                }
+                            }
+                            EditorSlider("Clip Vol", selectedClip.volume, 0f..3f, "${(selectedClip.volume * 100).toInt()}%") {
+                                clips = TimelineSegmentHelper.updateClipVolume(clips, selectedClipIdx, it)
+                            }
+                            EditorSlider("Fade In", fadeInMs.toFloat(), 0f..4000f, "${fadeInMs / 1000f}s") { fadeInMs = it.toLong() }
+                            EditorSlider("Fade Out", fadeOutMs.toFloat(), 0f..4000f, "${fadeOutMs / 1000f}s") { fadeOutMs = it.toLong() }
+                            if (!isVideo) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    AudioExportFormat.entries.forEach { fmt -> FilterChipPill(fmt.label, audioFormat == fmt, { audioFormat = fmt }) }
+                                    FilterChipPill("Normalize", normalizePeak, { normalizePeak = !normalizePeak })
+                                }
+                            }
+                        }
+                        EditorDrawer.DENOISE -> {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("STFT Noise Removal", style = MaterialTheme.typography.titleSmall, color = Color.White)
                                 Switch(checked = denoiseEnabled, onCheckedChange = { denoiseEnabled = it })
                             }
                             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                DenoiseMode.entries.forEach { m -> FilterChipPill(m.label, denoiseMode == m, { denoiseMode = m }) }
+                                DenoiseMode.entries.forEach { m -> FilterChipPill(m.label, denoiseMode == m, { denoiseMode = m; denoiseEnabled = true }) }
                             }
-                            EditorSlider("Strength", denoiseStrength, 0f..1f, "${(denoiseStrength * 100).toInt()}%") { denoiseStrength = it }
-                            if (!isVideo) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Peak Normalize", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                                    Switch(checked = normalizePeak, onCheckedChange = { normalizePeak = it })
-                                }
-                            }
+                            EditorSlider("Strength", denoiseStrength, 0f..1f, "${(denoiseStrength * 100).toInt()}%") { denoiseStrength = it; denoiseEnabled = true }
                         }
-                    }
-
-                    "Stab" -> GlassCard(cornerRadius = 18.dp, containerColor = Color(0xFF141414)) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditorDrawer.STABILIZE -> {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.AutoFixHigh, null, tint = Color.White)
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text("2-Pass Stabilization", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                                        Text("Auto-zoom removes black borders", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA3A3A3))
-                                    }
-                                }
+                                Text("2-Pass Video Stabilization", style = MaterialTheme.typography.titleSmall, color = Color.White)
                                 Switch(checked = stabilizeEnabled, onCheckedChange = { stabilizeEnabled = it })
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -545,346 +1082,116 @@ fun MediaEditorScreen(
                             }
                             EditorSlider("Smooth", stabilizeStrength, 0.1f..1f, "${(stabilizeStrength * 100).toInt()}%") { stabilizeStrength = it; stabilizeEnabled = true }
                         }
-                    }
-
-                    "Audio" -> GlassCard(cornerRadius = 18.dp, containerColor = Color(0xFF141414)) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isVideo) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.AutoMirrored.Rounded.VolumeOff, null, tint = Color.White)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Mute Audio", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                                    }
-                                    Switch(checked = muteAudio, onCheckedChange = { muteAudio = it })
-                                }
-                            }
-                            EditorSlider("Volume", volumeGain, 0f..3f, "${(volumeGain * 100).toInt()}%") { volumeGain = it }
-                            EditorSlider("Speed", speed, 0.25f..4f, String.format("%.2f×", speed)) { speed = it }
-                            EditorSlider("Fade In", fadeInMs.toFloat(), 0f..5000f, "${fadeInMs / 1000f}s") { fadeInMs = it.toLong() }
-                            EditorSlider("Fade Out", fadeOutMs.toFloat(), 0f..5000f, "${fadeOutMs / 1000f}s") { fadeOutMs = it.toLong() }
-                            if (!isVideo) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Reverse Audio", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                                    Switch(checked = reverseAudio, onCheckedChange = { reverseAudio = it })
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    AudioExportFormat.entries.forEach { fmt -> FilterChipPill(fmt.label, audioFormat == fmt, { audioFormat = fmt }) }
-                                }
-                            } else {
-                                OutlinedButton(onClick = { startMainExport(extractAudioOnly = true) }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Rounded.LibraryMusic, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Extract Audio (M4A)", color = Color.White)
-                                }
-                            }
-                        }
-                    }
-
-                    "Video" -> GlassCard(cornerRadius = 18.dp, containerColor = Color(0xFF141414)) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditorDrawer.MORE -> {
                             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VideoResolution.entries.forEach { r -> FilterChipPill(r.label, resolution == r, { resolution = r }) }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VideoCodecChoice.entries.forEach { c -> FilterChipPill(c.label, codec == c, { codec = c }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChipPill("Rot ${rotationDeg}°", rotationDeg != 0, { rotationDeg = (rotationDeg + 90) % 360 }, Icons.AutoMirrored.Rounded.RotateRight)
+                                FilterChipPill("Rot $rotationDeg°", rotationDeg != 0, { rotationDeg = (rotationDeg + 90) % 360 }, Icons.AutoMirrored.Rounded.RotateRight)
                                 FilterChipPill("Mirror", flipH, { flipH = !flipH })
                             }
-                            EditorSlider("Bright", brightness, -0.5f..0.5f, "${(brightness * 100).toInt()}") { brightness = it }
-                            EditorSlider("Contrast", contrast, -0.5f..0.5f, "${(contrast * 100).toInt()}") { contrast = it }
-                            EditorSlider("Sat", saturation, -100f..100f, "${saturation.toInt()}") { saturation = it }
-                            OutlinedTextField(value = watermarkText, onValueChange = { watermarkText = it }, label = { Text("Watermark text", color = Color(0xFFA3A3A3)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = {
-                                    scope.launch {
-                                        val bmp = VideoToolsEngine.extractFrame(context, uri, positionMs)
-                                        if (bmp != null) {
-                                            val saved = MediaSaver.saveBitmapToGallery(context, bmp, "YouExplore_Frame_${Formatters.fileStamp()}", "YouExplore", Bitmap.CompressFormat.PNG)
-                                            bmp.recycle(); Toast.makeText(context, if (saved != null) "Frame saved" else "Failed", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }, shape = CircleShape, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Rounded.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                OutlinedButton(onClick = { startExport(extractAudioOnly = true) }, shape = CircleShape, modifier = Modifier.weight(1f).height(36.dp)) {
+                                    Icon(Icons.Rounded.LibraryMusic, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Frame", color = Color.White)
+                                    Text("Extract Audio", color = Color.White, style = MaterialTheme.typography.labelSmall)
                                 }
                                 OutlinedButton(onClick = {
-                                    val start = positionMs; val end = (positionMs + 4000L).coerceAtMost(durationMs.coerceAtLeast(start + 1000L))
-                                    val jobId = exportJobs.startJob("Creating GIF", "Sampling…")
-                                    appScope.launch(Dispatchers.IO) {
-                                        val f = File(context.cacheDir, "YouExplore_${Formatters.fileStamp()}.gif")
-                                        VideoToolsEngine.exportVideoToGif(context, uri, start, end, 8, 360, f) { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-                                            .onSuccess { gif -> val s = MediaSaver.saveFileToMediaStore(context, gif, gif.name, "image/gif", "YouExplore"); gif.delete(); exportJobs.completeJob(jobId, outputUri = s, subtitle = "GIF saved") }
-                                            .onFailure { err -> exportJobs.failJob(jobId, err.message ?: "GIF failed") }
+                                    val srcMs = TimelineSegmentHelper.mapOutputToSource(clips, outputPosMs)?.sourceMs ?: 0L
+                                    scope.launch {
+                                        val bmp = VideoToolsEngine.extractFrame(context, uri, srcMs)
+                                        if (bmp != null) {
+                                            val saved = MediaSaver.saveBitmapToGallery(context, bmp, "YouExplore_Frame_${Formatters.fileStamp()}", "YouExplore", Bitmap.CompressFormat.PNG)
+                                            bmp.recycle()
+                                            Toast.makeText(context, if (saved != null) "Frame saved" else "Failed", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
-                                }, shape = CircleShape, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Rounded.GifBox, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                }, shape = CircleShape, modifier = Modifier.weight(1f).height(36.dp)) {
+                                    Icon(Icons.Rounded.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("GIF", color = Color.White)
+                                    Text("Save Frame", color = Color.White, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
+                        EditorDrawer.NONE -> Unit
                     }
                 }
             }
 
-            // ======== ONE-HAND BOTTOM DOCK (Zoomable Drag-Edge Timeline + Scrollable Tools + Tabs + Export) ========
-            Column(
-                modifier = Modifier.fillMaxWidth().background(Color(0xFF0A0A0A)).border(0.8.dp, Color.White.copy(alpha = 0.14f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+            // Bottom Icon-Above-Label Tool Strip (Clean B&W CapCut-style — ONLY essential power tools!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0A0A0A))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.12f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Row 1: Timeline Zoom Controls (1x / 2x / 4x / 8x)
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.ZoomIn, null, tint = Color(0xFFA3A3A3), modifier = Modifier.size(15.dp))
-                        listOf(1f, 2f, 4f, 8f).forEach { z ->
-                            val active = timelineZoom == z
-                            Surface(
-                                color = if (active) Color.White else Color(0xFF1A1A1A),
-                                shape = CircleShape,
-                                modifier = Modifier.clickable { timelineZoom = z }
-                            ) {
-                                Text(
-                                    "${z.toInt()}×",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (active) Color.Black else Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        "${Formatters.durationPrecise(positionMs)} / ${Formatters.durationPrecise(durationMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFA3A3A3)
-                    )
-                }
-
-                // Row 2: Zoomable Timeline with HOLD & SLIDE LEFT/RIGHT EDGE HANDLES!
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(58.dp)) {
-                    val viewportPx = with(density) { maxWidth.toPx() }.coerceAtLeast(100f)
-                    val totalWdp = maxWidth * timelineZoom
-                    val totalWPx = viewportPx * timelineZoom
-
-                    Box(
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF141414)).border(0.8.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                            .horizontalScroll(timelineScroll)
+                if (activeDrawer != EditorDrawer.NONE) {
+                    Surface(
+                        color = Color(0xFF1F1F1F),
+                        contentColor = Color.White,
+                        shape = CircleShape,
+                        modifier = Modifier.size(38.dp).clickable { activeDrawer = EditorDrawer.NONE }
                     ) {
-                        Box(
-                            modifier = Modifier.width(totalWdp).fillMaxHeight()
-                                .pointerInput(durationMs, segments, totalWPx) {
-                                    detectTapGestures(
-                                        onDoubleTap = { timelineZoom = if (timelineZoom >= 4f) 1f else timelineZoom * 2f },
-                                        onTap = { o ->
-                                            if (durationMs > 0L) {
-                                                val ms = ((o.x / totalWPx).coerceIn(0f, 1f) * durationMs).toLong()
-                                                player.seekTo(ms); positionMs = ms
-                                                val hitIdx = segments.indexOfFirst { ms in it.startMs..it.endMs }
-                                                if (hitIdx >= 0) selectedSegIdx = hitIdx
-                                            }
-                                        }
-                                    )
-                                }
-                        ) {
-                            // Filmstrip / Waveform backdrop
-                            if (isVideo && filmstrip.isNotEmpty()) {
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    filmstrip.forEach { bmp ->
-                                        Image(bitmap = bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
-                                    }
-                                }
-                            } else {
-                                Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 10.dp)) {
-                                    val bars = if (waveform.isNotEmpty()) waveform else FloatArray(80) { 0.35f }
-                                    val step = size.width / bars.size
-                                    bars.forEachIndexed { i, amp ->
-                                        val h = (size.height * amp).coerceAtLeast(4f)
-                                        drawRect(Color.White.copy(alpha = 0.28f), Offset(i * step + 1f, (size.height - h) / 2f), Size((step - 2f).coerceAtLeast(1.5f), h))
-                                    }
-                                }
-                            }
-
-                            // Hatched OMIT overlays + selected frame + playhead
-                            if (durationMs > 0L) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    segments.forEachIndexed { idx, seg ->
-                                        val x0 = (seg.startMs.toFloat() / durationMs) * size.width
-                                        val x1 = (seg.endMs.toFloat() / durationMs) * size.width
-                                        val w = (x1 - x0).coerceAtLeast(2f)
-                                        if (!seg.keep) {
-                                            drawRect(Color.Black.copy(alpha = 0.78f), Offset(x0, 0f), Size(w, size.height))
-                                            var hx = x0
-                                            while (hx < x1) {
-                                                drawLine(Color.White.copy(alpha = 0.36f), Offset(hx, size.height), Offset((hx + 20f).coerceAtMost(x1), 0f), strokeWidth = 2f)
-                                                hx += 12f
-                                            }
-                                        } else if (idx == selectedSegIdx) {
-                                            drawRect(Color.White.copy(alpha = 0.14f), Offset(x0, 0f), Size(w, size.height))
-                                            // Solid top & bottom rails framing active trim
-                                            drawRect(Color.White, Offset(x0, 0f), Size(w, 6f))
-                                            drawRect(Color.White, Offset(x0, size.height - 6f), Size(w, 6f))
-                                        }
-                                        drawLine(Color.White.copy(alpha = 0.7f), Offset(x0, 0f), Offset(x0, size.height), strokeWidth = 2f)
-                                    }
-                                    markInMs?.let { m ->
-                                        val mx = (m.toFloat() / durationMs) * size.width
-                                        drawLine(Color.White, Offset(mx, 0f), Offset(mx, size.height), strokeWidth = 5f)
-                                    }
-                                    markOutMs?.let { m ->
-                                        val mx = (m.toFloat() / durationMs) * size.width
-                                        drawLine(Color.White, Offset(mx, 0f), Offset(mx, size.height), strokeWidth = 5f)
-                                    }
-                                    val px = ((positionMs.toFloat() / durationMs) * size.width).coerceIn(0f, size.width)
-                                    drawLine(Color.White, Offset(px, 0f), Offset(px, size.height), strokeWidth = 4f)
-                                    drawCircle(Color.White, radius = 6f, center = Offset(px, 7f))
-                                }
-
-                                // Draggable LEFT and RIGHT edge handles on selected segment!
-                                val selSeg = segments.getOrNull(selectedSegIdx)
-                                if (selSeg != null) {
-                                    val startX = (selSeg.startMs.toFloat() / durationMs) * totalWPx
-                                    val endX = (selSeg.endMs.toFloat() / durationMs) * totalWPx
-                                    val handleHalfPx = with(density) { 14.dp.toPx() }
-
-                                    // LEFT Edge Handle (drag to increase/decrease startMs!)
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset((startX - handleHalfPx).roundToInt(), 0) }
-                                            .width(28.dp).fillMaxHeight()
-                                            .pointerInput(selectedSegIdx, durationMs, totalWPx) {
-                                                var snapshot: List<TimelineSegment> = emptyList()
-                                                detectHorizontalDragGestures(
-                                                    onDragStart = {
-                                                        snapshot = segments
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onDragEnd = {
-                                                        dragTooltip = null
-                                                        if (segments != snapshot) {
-                                                            undoStack = (undoStack + listOf(snapshot)).takeLast(30)
-                                                            redoStack = emptyList()
-                                                        }
-                                                    },
-                                                    onDragCancel = { dragTooltip = null },
-                                                    onHorizontalDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        val cur = segments.getOrNull(selectedSegIdx) ?: return@detectHorizontalDragGestures
-                                                        val deltaMs = ((dragAmount / totalWPx) * durationMs).toLong()
-                                                        val newStart = (cur.startMs + deltaMs).coerceIn(0L, (cur.endMs - 200L).coerceAtLeast(0L))
-                                                        segments = segments.mapIndexed { i, s -> if (i == selectedSegIdx) s.copy(startMs = newStart) else s }
-                                                        player.seekTo(newStart); positionMs = newStart
-                                                        dragTooltip = "IN ${Formatters.durationPrecise(newStart)}"
-                                                    }
-                                                )
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(modifier = Modifier.width(10.dp).fillMaxHeight().clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)).background(Color.White), contentAlignment = Alignment.Center) {
-                                            Box(modifier = Modifier.width(2.dp).height(20.dp).background(Color.Black))
-                                        }
-                                    }
-
-                                    // RIGHT Edge Handle (drag to increase/decrease endMs!)
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset((endX - handleHalfPx).roundToInt(), 0) }
-                                            .width(28.dp).fillMaxHeight()
-                                            .pointerInput(selectedSegIdx, durationMs, totalWPx) {
-                                                var snapshot: List<TimelineSegment> = emptyList()
-                                                detectHorizontalDragGestures(
-                                                    onDragStart = {
-                                                        snapshot = segments
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onDragEnd = {
-                                                        dragTooltip = null
-                                                        if (segments != snapshot) {
-                                                            undoStack = (undoStack + listOf(snapshot)).takeLast(30)
-                                                            redoStack = emptyList()
-                                                        }
-                                                    },
-                                                    onDragCancel = { dragTooltip = null },
-                                                    onHorizontalDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        val cur = segments.getOrNull(selectedSegIdx) ?: return@detectHorizontalDragGestures
-                                                        val deltaMs = ((dragAmount / totalWPx) * durationMs).toLong()
-                                                        val newEnd = (cur.endMs + deltaMs).coerceIn((cur.startMs + 200L).coerceAtMost(durationMs), durationMs)
-                                                        segments = segments.mapIndexed { i, s -> if (i == selectedSegIdx) s.copy(endMs = newEnd) else s }
-                                                        player.seekTo(newEnd); positionMs = newEnd
-                                                        dragTooltip = "OUT ${Formatters.durationPrecise(newEnd)}"
-                                                    }
-                                                )
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(modifier = Modifier.width(10.dp).fillMaxHeight().clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)).background(Color.White), contentAlignment = Alignment.Center) {
-                                            Box(modifier = Modifier.width(2.dp).height(20.dp).background(Color.Black))
-                                        }
-                                    }
-                                }
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", modifier = Modifier.size(22.dp))
                         }
                     }
+                    Spacer(Modifier.width(6.dp))
                 }
-
-                // Row 3: Scrollable Trim Tools (NEVER overlaps on any screen width!)
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TrimActionChip("[ In", markInMs != null) { markInMs = positionMs }
-                    TrimActionChip("] Out", markOutMs != null) { markOutMs = positionMs }
-                    TrimActionChip("Split", false, Icons.AutoMirrored.Rounded.CallSplit) {
-                        pushSegments(TimelineSegmentHelper.splitAt(segments, positionMs))
+                    ToolStripButton(Icons.AutoMirrored.Rounded.CallSplit, "Split") {
+                        val (next, sel) = TimelineSegmentHelper.splitClipAtOutputMs(clips, outputPosMs)
+                        if (next.size > clips.size) pushClips(next, sel)
+                        else Toast.makeText(context, "Move playhead inside a clip", Toast.LENGTH_SHORT).show()
                     }
-                    TrimActionChip("Cut 3s", false, Icons.Rounded.Remove) {
-                        if (durationMs > 500L) {
-                            pushSegments(TimelineSegmentHelper.addOmitRange(segments, (positionMs - 1500L).coerceAtLeast(0L), (positionMs + 1500L).coerceAtMost(durationMs), durationMs))
+                    ToolStripButton(Icons.Rounded.DeleteOutline, "Delete") {
+                        pushClips(TimelineSegmentHelper.deleteClip(clips, selectedClipIdx, sourceDurationMs))
+                    }
+                    ToolStripButton(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        label = "Left",
+                        enabled = selectedClipIdx > 0
+                    ) {
+                        val dest = selectedClipIdx - 1
+                        pushClips(TimelineSegmentHelper.moveClip(clips, selectedClipIdx, dest), dest)
+                    }
+                    ToolStripButton(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        label = "Right",
+                        enabled = selectedClipIdx < clips.lastIndex
+                    ) {
+                        val dest = selectedClipIdx + 1
+                        pushClips(TimelineSegmentHelper.moveClip(clips, selectedClipIdx, dest), dest)
+                    }
+                    ToolStripButton(Icons.Rounded.ContentCopy, "Dup") {
+                        pushClips(TimelineSegmentHelper.duplicateClip(clips, selectedClipIdx), selectedClipIdx + 1)
+                    }
+                    ToolStripButton(Icons.Rounded.Speed, "Speed", active = activeDrawer == EditorDrawer.SPEED) {
+                        activeDrawer = if (activeDrawer == EditorDrawer.SPEED) EditorDrawer.NONE else EditorDrawer.SPEED
+                    }
+                    ToolStripButton(Icons.Rounded.FastRewind, "Reverse", active = selectedClip?.reverse == true) {
+                        if (selectedClip != null) pushClips(TimelineSegmentHelper.toggleClipReverse(clips, selectedClipIdx))
+                    }
+                    ToolStripButton(Icons.Rounded.Tune, "Audio", active = activeDrawer == EditorDrawer.VOLUME) {
+                        activeDrawer = if (activeDrawer == EditorDrawer.VOLUME) EditorDrawer.NONE else EditorDrawer.VOLUME
+                    }
+                    ToolStripButton(Icons.Rounded.NoiseAware, "Denoise", active = activeDrawer == EditorDrawer.DENOISE || denoiseEnabled) {
+                        activeDrawer = if (activeDrawer == EditorDrawer.DENOISE) EditorDrawer.NONE else EditorDrawer.DENOISE
+                    }
+                    if (isVideo) {
+                        ToolStripButton(Icons.Rounded.AutoFixHigh, "Stab", active = activeDrawer == EditorDrawer.STABILIZE || stabilizeEnabled) {
+                            activeDrawer = if (activeDrawer == EditorDrawer.STABILIZE) EditorDrawer.NONE else EditorDrawer.STABILIZE
                         }
-                    }
-                    TrimActionChip(if (previewCutsOnly) "Skip" else "Raw", previewCutsOnly, Icons.Rounded.Visibility) {
-                        previewCutsOnly = !previewCutsOnly
-                    }
-                    if (undoStack.isNotEmpty()) {
-                        TrimActionChip("Undo", false, Icons.AutoMirrored.Rounded.Undo) {
-                            redoStack = redoStack + listOf(segments)
-                            segments = undoStack.last()
-                            undoStack = undoStack.dropLast(1)
+                        ToolStripButton(Icons.Rounded.MoreHoriz, "More", active = activeDrawer == EditorDrawer.MORE) {
+                            activeDrawer = if (activeDrawer == EditorDrawer.MORE) EditorDrawer.NONE else EditorDrawer.MORE
                         }
-                    }
-                    if (redoStack.isNotEmpty()) {
-                        TrimActionChip("Redo", false, Icons.AutoMirrored.Rounded.Redo) {
-                            undoStack = undoStack + listOf(segments)
-                            segments = redoStack.last()
-                            redoStack = redoStack.dropLast(1)
-                        }
-                    }
-                    if (segments.size > 1) {
-                        TrimActionChip("Reset", false, Icons.Rounded.Refresh) {
-                            pushSegments(TimelineSegmentHelper.fullRange(durationMs))
-                            markInMs = null; markOutMs = null
-                        }
-                    }
-                }
-
-                // Row 4: Mode Tabs
-                SegmentedPillBar(tabs, activeTab.coerceIn(tabs.indices), { activeTab = it }, modifier = Modifier.fillMaxWidth())
-
-                // Row 5: Primary Thumb Action Bar (spacious — ONLY Back, Play/Pause, Export!)
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ThumbIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, size = 44.dp)
-                    ThumbIconButton(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play", { if (player.isPlaying) player.pause() else player.play() }, active = isPlaying, size = 44.dp)
-                    Spacer(Modifier.weight(1f))
-                    Button(onClick = { startMainExport(extractAudioOnly = false) }, shape = CircleShape, modifier = Modifier.height(44.dp)) {
-                        Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export")
                     }
                 }
             }
@@ -893,28 +1200,53 @@ fun MediaEditorScreen(
 }
 
 @Composable
-private fun TrimActionChip(label: String, active: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
-    val bg = if (active) Color.White else Color(0xFF1A1A1A)
-    val fg = if (active) Color.Black else Color.White
-    Row(
-        modifier = Modifier.clip(CircleShape).background(bg).border(0.8.dp, if (active) Color.White else Color.White.copy(alpha = 0.24f), CircleShape)
-            .clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+private fun ToolStripButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val fg = when {
+        !enabled -> Color(0xFF4D4D4D)
+        active -> Color.Black
+        else -> Color.White
+    }
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) Color.White else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(13.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = fg, maxLines = 1)
+        Icon(icon, label, tint = fg, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = fg, maxLines = 1)
     }
 }
 
 @Composable
-private fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, readout: String, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(34.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(68.dp))
+private fun EditorSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    readout: String,
+    onChange: (Float) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(32.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(64.dp))
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.22f)),
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+            ),
             modifier = Modifier.weight(1f)
         )
-        Text(readout, style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.width(48.dp), maxLines = 1)
+        Text(readout, style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.width(46.dp), maxLines = 1)
     }
 }

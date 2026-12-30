@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,13 +34,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
@@ -50,6 +55,8 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +65,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -124,6 +132,7 @@ fun PhotosScreen(
     onMakeCollage: (List<Uri>) -> Unit,
     onDeleteItems: (List<MediaItem>) -> Unit,
     onEditPhoto: (MediaItem) -> Unit,
+    onTransferToAlbum: (List<MediaItem>, String, String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -133,6 +142,8 @@ fun PhotosScreen(
 
     var filter by remember { mutableStateOf(PhotosFilter.ALL) }
     var activeAlbum by remember { mutableStateOf<String?>(null) }
+    var albumSheetIsMove by remember { mutableStateOf<Boolean?>(null) }
+    var showNewAlbumDialog by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var showViewSortSheet by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -396,13 +407,19 @@ fun PhotosScreen(
                     val photoUris = selectedItems.filter { it.kind == MediaKind.PHOTO }.map { it.uri }
                     GlassCard(cornerRadius = 24.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             DockAction(Icons.Rounded.Close, "Clear") { selectedKeys = emptySet() }
                             DockAction(Icons.Rounded.SelectAll, "All") {
                                 selectedKeys = if (selectedKeys.size == filtered.size) emptySet() else filtered.map { mediaKey(it) }.toSet()
+                            }
+                            DockAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Move") {
+                                albumSheetIsMove = true
+                            }
+                            DockAction(Icons.Rounded.ContentCopy, "Copy") {
+                                albumSheetIsMove = false
                             }
                             if (photoUris.size >= 2) {
                                 Surface(
@@ -491,6 +508,114 @@ fun PhotosScreen(
                 }
             }
         }
+    }
+
+    // Move / Copy Selected Photos to Album Sheet
+    albumSheetIsMove?.let { isMove ->
+        val selectedItems = filtered.filter { mediaKey(it) in selectedKeys }
+        ModalBottomSheet(
+            onDismissRequest = { albumSheetIsMove = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "${if (isMove) "Move" else "Copy"} ${selectedItems.size} item${if (selectedItems.size == 1) "" else "s"} to Album",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Button(
+                    onClick = { showNewAlbumDialog = true },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("New Album")
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    albums.forEach { album ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable {
+                                    onTransferToAlbum(selectedItems, album.path, album.name, isMove)
+                                    albumSheetIsMove = null
+                                    selectedKeys = emptySet()
+                                }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context).data(album.coverUri).size(120).build(),
+                                contentDescription = album.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(album.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${album.count} items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(
+                                if (isMove) Icons.AutoMirrored.Rounded.DriveFileMove else Icons.Rounded.ContentCopy,
+                                null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewAlbumDialog) {
+        val isMove = albumSheetIsMove ?: true
+        val selectedItems = filtered.filter { mediaKey(it) in selectedKeys }
+        var newAlbumName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewAlbumDialog = false },
+            title = { Text("New Album") },
+            text = {
+                OutlinedTextField(
+                    value = newAlbumName,
+                    onValueChange = { newAlbumName = it },
+                    label = { Text("Album name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = newAlbumName.trim().isNotEmpty(),
+                    onClick = {
+                        onTransferToAlbum(selectedItems, "", newAlbumName.trim(), isMove)
+                        showNewAlbumDialog = false
+                        albumSheetIsMove = null
+                        selectedKeys = emptySet()
+                    }
+                ) { Text(if (isMove) "Create & Move" else "Create & Copy") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewAlbumDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showViewSortSheet) {

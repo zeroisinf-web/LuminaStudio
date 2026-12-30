@@ -93,4 +93,54 @@ class TimelineSegmentHelperTest {
         val kept = TimelineSegmentHelper.resolveKeptRanges(10_000L, segs)
         assertEquals(listOf(0L to 2_000L, 7_000L to 10_000L), kept)
     }
+
+    @Test
+    fun reorderAndDuplicatePreserveSequenceOrder() {
+        var clips = TimelineSegmentHelper.fullRange(12_000L)
+        clips = TimelineSegmentHelper.splitClipAtOutputMs(clips, 4_000L).first
+        clips = TimelineSegmentHelper.splitClipAtOutputMs(clips, 8_000L).first
+        assertEquals(3, clips.size)
+        // [0..4], [4..8], [8..12] -> move clip 2 to front -> [8..12], [0..4], [4..8]
+        clips = TimelineSegmentHelper.moveClip(clips, 2, 0)
+        assertEquals(listOf(8_000L to 12_000L, 0L to 4_000L, 4_000L to 8_000L), clips.map { it.startMs to it.endMs })
+        // duplicate middle clip -> 4 clips
+        clips = TimelineSegmentHelper.duplicateClip(clips, 1)
+        assertEquals(4, clips.size)
+        assertEquals(16_000L, TimelineSegmentHelper.totalOutputDurationMs(clips))
+    }
+
+    @Test
+    fun speedAndReverseMapOutputToSourceAccurately() {
+        val fast = TimelineSegment("f", 0L, 4_000L, speed = 2f) // output 2000ms
+        val rev = TimelineSegment("r", 10_000L, 14_000L, speed = 1f, reverse = true) // output 4000ms
+        val clips = listOf(fast, rev)
+        assertEquals(6_000L, TimelineSegmentHelper.totalOutputDurationMs(clips))
+
+        val p1 = TimelineSegmentHelper.mapOutputToSource(clips, 1_000L)!!
+        assertEquals(0, p1.clipIndex)
+        assertEquals(2_000L, p1.sourceMs)
+
+        val p2 = TimelineSegmentHelper.mapOutputToSource(clips, 3_000L)!!
+        assertEquals(1, p2.clipIndex)
+        assertEquals(13_000L, p2.sourceMs)
+    }
+
+    @Test
+    fun splitInsideReversedClipOrdersFirstPlayedPartFirst() {
+        val rev = listOf(TimelineSegment("r", 0L, 10_000L, reverse = true))
+        // At output 3000ms in reversed [0..10000], sourceMs = 7000ms
+        val (split, selIdx) = TimelineSegmentHelper.splitClipAtOutputMs(rev, 3_000L)
+        assertEquals(2, split.size)
+        assertEquals(1, selIdx)
+        assertEquals(7_000L to 10_000L, split[0].startMs to split[0].endMs)
+        assertEquals(0L to 7_000L, split[1].startMs to split[1].endMs)
+    }
+
+    @Test
+    fun deleteLastClipResetsSafelyToFullRange() {
+        val single = listOf(TimelineSegment("x", 2_000L, 5_000L))
+        val after = TimelineSegmentHelper.deleteClip(single, 0, 10_000L)
+        assertEquals(1, after.size)
+        assertEquals(0L to 10_000L, after[0].startMs to after[0].endMs)
+    }
 }

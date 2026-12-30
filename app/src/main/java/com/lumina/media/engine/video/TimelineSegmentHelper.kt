@@ -228,4 +228,163 @@ object TimelineSegmentHelper {
     fun totalKeptDurationMs(totalDurationMs: Long, segments: List<TimelineSegment>): Long {
         return resolveKeptRanges(totalDurationMs, segments).sumOf { it.second - it.first }
     }
+
+    // ======== v5.0 NLE Clip Sequence Operations (break, rearrange, duplicate, resize, speed, reverse) ========
+
+    data class ClipPlayheadPos(
+        val clipIndex: Int,
+        val clip: TimelineSegment,
+        val localOutputMs: Long,
+        val sourceMs: Long
+    )
+
+    /** Total duration of all clips end-to-end accounting for each clip's playback speed. */
+    fun totalOutputDurationMs(clips: List<TimelineSegment>): Long {
+        if (clips.isEmpty()) return 0L
+        return clips.sumOf { it.outputDurationMs }
+    }
+
+    /** Map an output timeline position (ms) to the active clip index and exact source media timestamp (handling speed & reverse!). */
+    fun mapOutputToSource(clips: List<TimelineSegment>, outputMs: Long): ClipPlayheadPos? {
+        if (clips.isEmpty()) return null
+        val target = outputMs.coerceAtLeast(0L)
+        var cursor = 0L
+        clips.forEachIndexed { idx, clip ->
+            val outDur = clip.outputDurationMs
+            val isLast = idx == clips.lastIndex
+            if (target < cursor + outDur || isLast) {
+                val localOut = (target - cursor).coerceIn(0L, outDur)
+                val spd = clip.speed.coerceIn(0.25f, 4f)
+                val localSrc = (localOut * spd).toLong().coerceIn(0L, clip.durationMs)
+                val srcMs = if (clip.reverse) {
+                    (clip.endMs - localSrc).coerceIn(clip.startMs, clip.endMs)
+                } else {
+                    (clip.startMs + localSrc).coerceIn(clip.startMs, clip.endMs)
+                }
+                return ClipPlayheadPos(idx, clip, localOut, srcMs)
+            }
+            cursor += outDur
+        }
+        return null
+    }
+
+    /** Start offset (ms) of [index] on the output timeline. */
+    fun clipOutputStartMs(clips: List<TimelineSegment>, index: Int): Long {
+        var acc = 0L
+        for (i in 0 until index.coerceIn(0, clips.size)) {
+            acc += clips[i].outputDurationMs
+        }
+        return acc
+    }
+
+    /**
+     * Split the clip currently under [outputMs] into two independent clips (works after reordering,
+     * duplicating, reversing, or changing clip speeds!).
+     */
+    fun splitClipAtOutputMs(
+        clips: List<TimelineSegment>,
+        outputMs: Long,
+        minClipSourceMs: Long = 200L
+    ): Pair<List<TimelineSegment>, Int> {
+        val hit = mapOutputToSource(clips, outputMs) ?: return clips to 0
+        val clip = hit.clip
+        val splitSrc = hit.sourceMs
+        if (splitSrc <= clip.startMs + minClipSourceMs || splitSrc >= clip.endMs - minClipSourceMs) {
+            return clips to hit.clipIndex
+        }
+        // In a reversed clip, playback hits [splitSrc..endMs] FIRST, then [startMs..splitSrc]!
+        val firstPart: TimelineSegment
+        val secondPart: TimelineSegment
+        if (clip.reverse) {
+            firstPart = clip.copy(id = UUID.randomUUID().toString(), startMs = splitSrc, endMs = clip.endMs)
+            secondPart = clip.copy(id = UUID.randomUUID().toString(), startMs = clip.startMs, endMs = splitSrc)
+        } else {
+            firstPart = clip.copy(id = UUID.randomUUID().toString(), startMs = clip.startMs, endMs = splitSrc)
+            secondPart = clip.copy(id = UUID.randomUUID().toString(), startMs = splitSrc, endMs = clip.endMs)
+        }
+        val out = clips.toMutableList()
+        out.removeAt(hit.clipIndex)
+        out.add(hit.clipIndex, firstPart)
+        out.add(hit.clipIndex + 1, secondPart)
+        return out to (hit.clipIndex + 1)
+    }
+
+    /** Move/rearrange a clip from [fromIndex] to [toIndex]. */
+    fun moveClip(clips: List<TimelineSegment>, fromIndex: Int, toIndex: Int): List<TimelineSegment> {
+        if (fromIndex == toIndex || fromIndex !in clips.indices || toIndex !in clips.indices) return clips
+        val list = clips.toMutableList()
+        val item = list.removeAt(fromIndex)
+        list.add(toIndex, item)
+        return list
+    }
+
+    /** Clone a clip right after itself so users can loop or remix moments effortlessly. */
+    fun duplicateClip(clips: List<TimelineSegment>, index: Int): List<TimelineSegment> {
+        if (index !in clips.indices) return clips
+        val list = clips.toMutableList()
+        val copy = list[index].copy(id = UUID.randomUUID().toString())
+        list.add(index + 1, copy)
+        return list
+    }
+
+    /** Delete a clip from the timeline (keeps at least 1 clip, or resets if emptied). */
+    fun deleteClip(clips: List<TimelineSegment>, index: Int, totalDurationMs: Long): List<TimelineSegment> {
+        if (index !in clips.indices) return clips
+        val rem = clips.filterIndexed { i, _ -> i != index }
+        return if (rem.isEmpty()) fullRange(totalDurationMs) else rem
+    }
+
+    /** Resize clip's source start edge (when forward) or visual left edge cleanly within [0..totalDurationMs]. */
+    fun resizeClipStart(
+        clips: List<TimelineSegment>,
+        index: Int,
+        newStartMs: Long,
+        minClipMs: Long = 200L
+    ): List<TimelineSegment> {
+        return clips.mapIndexed { i, seg ->
+            if (i == index) {
+                val maxS = (seg.endMs - minClipMs).coerceAtLeast(0L)
+                seg.copy(startMs = newStartMs.coerceIn(0L, maxS))
+            } else seg
+        }
+    }
+
+    /** Resize clip's source end edge cleanly within [0..totalDurationMs]. */
+    fun resizeClipEnd(
+        clips: List<TimelineSegment>,
+        index: Int,
+        newEndMs: Long,
+        totalDurationMs: Long,
+        minClipMs: Long = 200L
+    ): List<TimelineSegment> {
+        return clips.mapIndexed { i, seg ->
+            if (i == index) {
+                val minE = (seg.startMs + minClipMs).coerceAtMost(totalDurationMs)
+                seg.copy(endMs = newEndMs.coerceIn(minE, totalDurationMs))
+            } else seg
+        }
+    }
+
+    fun updateClipSpeed(clips: List<TimelineSegment>, index: Int, speed: Float): List<TimelineSegment> {
+        val safe = speed.coerceIn(0.25f, 4f)
+        return clips.mapIndexed { i, seg -> if (i == index) seg.copy(speed = safe) else seg }
+    }
+
+    fun applySpeedAll(clips: List<TimelineSegment>, speed: Float): List<TimelineSegment> {
+        val safe = speed.coerceIn(0.25f, 4f)
+        return clips.map { it.copy(speed = safe) }
+    }
+
+    fun toggleClipReverse(clips: List<TimelineSegment>, index: Int): List<TimelineSegment> {
+        return clips.mapIndexed { i, seg -> if (i == index) seg.copy(reverse = !seg.reverse) else seg }
+    }
+
+    fun toggleClipMute(clips: List<TimelineSegment>, index: Int): List<TimelineSegment> {
+        return clips.mapIndexed { i, seg -> if (i == index) seg.copy(muted = !seg.muted) else seg }
+    }
+
+    fun updateClipVolume(clips: List<TimelineSegment>, index: Int, volume: Float): List<TimelineSegment> {
+        val safe = volume.coerceIn(0f, 3f)
+        return clips.mapIndexed { i, seg -> if (i == index) seg.copy(volume = safe, muted = safe <= 0.01f) else seg }
+    }
 }

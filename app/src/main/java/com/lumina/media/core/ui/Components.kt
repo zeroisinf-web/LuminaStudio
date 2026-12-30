@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
@@ -46,10 +47,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * Pure monochrome Liquid Glass surface (ColorOS 17 / iOS style):
+ *  - Soft frosted translucent fill with top-down specular sheen
+ *  - Crisp diagonal glass rim border catching top-left light
+ *  - Guaranteed high-contrast LocalContentColor based on surface luminance
+ */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 22.dp,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     borderColor: Color = MaterialTheme.colorScheme.outline,
     onClick: (() -> Unit)? = null,
@@ -59,12 +66,35 @@ fun GlassCard(
     val clickMod = if (onClick != null) {
         Modifier.clickable(onClick = onClick)
     } else Modifier
-    val autoContentColor = if (containerColor.luminance() < 0.45f) Color.White else Color.Black
+    val isDark = containerColor.luminance() < 0.45f
+    val autoContentColor = if (isDark) Color.White else Color.Black
+    val glassFill = Brush.verticalGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.11f),
+            containerColor.copy(alpha = 0.72f),
+            Color.White.copy(alpha = 0.04f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.92f),
+            containerColor.copy(alpha = 0.80f),
+            Color.Black.copy(alpha = 0.03f)
+        )
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.34f),
+            borderColor.copy(alpha = 0.18f),
+            Color.White.copy(alpha = 0.10f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.95f),
+            Color.Black.copy(alpha = 0.16f),
+            Color.Black.copy(alpha = 0.08f)
+        )
+    )
     Box(
         modifier = modifier
             .clip(shape)
-            .background(containerColor)
-            .border(0.8.dp, borderColor, shape)
+            .background(glassFill)
+            .border(0.9.dp, rimBrush, shape)
             .then(clickMod)
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
@@ -122,7 +152,7 @@ fun SectionHeader(
     }
 }
 
-/** Razor-clean monochrome B&W segmented pill bar with haptic tick. */
+/** Razor-clean monochrome Liquid Glass segmented pill bar with specular rim & haptic tick. */
 @Composable
 fun SegmentedPillBar(
     options: List<String>,
@@ -132,11 +162,30 @@ fun SegmentedPillBar(
 ) {
     val haptic = LocalHapticFeedback.current
     val shape = CircleShape
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
+    val glassBg = Brush.verticalGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.06f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.88f),
+            Color.Black.copy(alpha = 0.05f)
+        )
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.30f),
+            Color.White.copy(alpha = 0.09f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.9f),
+            Color.Black.copy(alpha = 0.14f)
+        )
+    )
     Row(
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(0.8.dp, MaterialTheme.colorScheme.outline, shape)
+            .background(glassBg)
+            .border(0.9.dp, rimBrush, shape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -173,7 +222,7 @@ fun SegmentedPillBar(
     }
 }
 
-/** Pure monochrome chip pill — inverted solid fill when selected. */
+/** Monochrome Liquid Glass chip pill — frosted sheen idle, crisp inverted solid when active. */
 @Composable
 fun FilterChipPill(
     label: String,
@@ -183,17 +232,29 @@ fun FilterChipPill(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val bgBrush = if (selected) {
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
+    } else {
+        Brush.verticalGradient(
+            if (isDark) listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.06f))
+            else listOf(Color.White.copy(alpha = 0.90f), Color.Black.copy(alpha = 0.05f))
+        )
+    }
+    val borderBrush = if (selected) {
+        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
+    } else {
+        Brush.linearGradient(
+            if (isDark) listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))
+            else listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.15f))
+        )
+    }
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(bg)
-            .border(
-                0.8.dp,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                CircleShape
-            )
+            .background(bgBrush)
+            .border(0.9.dp, borderBrush, CircleShape)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -220,7 +281,7 @@ fun FilterChipPill(
     }
 }
 
-/** One-hand bottom circular icon pill button. */
+/** One-hand Liquid Glass circular icon pill button. */
 @Composable
 fun ThumbIconButton(
     icon: ImageVector,
@@ -231,14 +292,30 @@ fun ThumbIconButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
+    val bgBrush = if (active) {
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
+    } else {
+        Brush.verticalGradient(
+            if (isDark) listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f))
+            else listOf(Color.White.copy(alpha = 0.94f), Color.Black.copy(alpha = 0.06f))
+        )
+    }
+    val rimBrush = if (active) {
+        Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+    } else {
+        Brush.linearGradient(
+            if (isDark) listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.10f))
+            else listOf(Color.White, Color.Black.copy(alpha = 0.14f))
+        )
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(bg)
-            .border(0.8.dp, if (active) Color.Transparent else MaterialTheme.colorScheme.outline, CircleShape)
+            .background(bgBrush)
+            .border(0.9.dp, rimBrush, CircleShape)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()

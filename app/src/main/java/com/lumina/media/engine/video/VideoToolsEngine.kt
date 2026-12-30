@@ -231,30 +231,10 @@ object VideoToolsEngine {
             )
         } else null
 
-        val kept = TimelineSegmentHelper.resolveKeptRanges(params.totalDurationMs, params.segments)
-        val ranges = if (kept.isEmpty()) listOf(0L to params.totalDurationMs.coerceAtLeast(500L)) else kept
-        val totalOutDurMs = ranges.sumOf { (s, e) -> (e - s).coerceAtLeast(1L) }
+        val clips = params.segments.filter { it.keep && it.durationMs >= 80L }
+            .ifEmpty { TimelineSegmentHelper.fullRange(params.totalDurationMs.coerceAtLeast(500L)) }
 
-        val audioProcessors = buildList<AudioProcessor> {
-            if (!params.muteAudio && (params.denoiseEnabled || abs(params.volumeGain - 1f) > 0.02f || params.fadeInMs > 0L || params.fadeOutMs > 0L)) {
-                add(
-                    LuminaAudioEffectsProcessor(
-                        denoiseEnabled = params.denoiseEnabled,
-                        denoiseStrength = params.denoiseStrength,
-                        denoiseMode = params.denoiseMode,
-                        volumeGain = params.volumeGain,
-                        fadeInMs = params.fadeInMs,
-                        fadeOutMs = params.fadeOutMs,
-                        totalDurationMs = totalOutDurMs
-                    )
-                )
-            }
-            if (!params.muteAudio && abs(params.speed - 1f) > 0.02f) {
-                add(SonicAudioProcessor().apply { setSpeed(params.speed.coerceIn(0.25f, 4f)) })
-            }
-        }
-
-        val videoEffects = buildList<Effect> {
+        val baseVideoEffects = buildList<Effect> {
             if (!params.extractAudioOnly) {
                 // 1. Stabilization transform
                 if (trajectory != null && trajectory.samples.size >= 2) {
@@ -273,17 +253,13 @@ object VideoToolsEngine {
                 params.resolution.heightPx?.let { h ->
                     add(Presentation.createForHeight(h))
                 }
-                // 4. Speed change
-                if (abs(params.speed - 1f) > 0.02f) {
-                    add(SpeedChangeEffect(params.speed.coerceIn(0.25f, 4f)))
-                }
-                // 5. Color grade
+                // 4. Color grade
                 if (abs(params.brightness) > 0.02f) add(Brightness(params.brightness.coerceIn(-1f, 1f)))
                 if (abs(params.contrast) > 0.02f) add(Contrast(params.contrast.coerceIn(-1f, 1f)))
                 if (abs(params.saturation) > 1f) {
                     add(HslAdjustment.Builder().adjustSaturation(params.saturation.coerceIn(-100f, 100f)).build())
                 }
-                // 6. Watermark overlay
+                // 5. Watermark overlay
                 if (params.watermarkText.isNotBlank()) {
                     val bmp = renderWatermarkBitmap(params.watermarkText.trim())
                     val overlay = BitmapOverlay.createStaticBitmapOverlay(bmp)
@@ -292,45 +268,127 @@ object VideoToolsEngine {
             }
         }
 
-        val items = ranges.map { (startMs, endMs) ->
-            val mediaItem = M3MediaItem.Builder()
-                .setUri(inputUri)
-                .setClippingConfiguration(
-                    M3MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(startMs)
-                        .setEndPositionMs(endMs)
+        // Pre-render any frame-reversed clips into temporary MP4s before Media3 concatenation
+        val tempFiles = mutableListOf<File>()
+        try {
+            val reversedCount = clips.count { it.reverse && !params.extractAudioOnly }
+            val prepShare = when {
+                trajectory != null && reversedCount > 0 -> 0.25f
+                reversedCount > 0 -> 0.40f
+                else -> 0f
+            }
+            val stabEnd = if (trajectory != null) 0.30f else 0f
+            var revDone = 0
+
+            val items = clips.mapIndexed { idx, clip ->
+                val isFirst = idx == 0
+                val isLast = idx == clips.lastIndex
+                val effSpeed = (clip.speed * params.speed).coerceIn(0.25f, 4f)
+                val clipMuted = params.muteAudio || clip.muted
+                val effGain = if (clipMuted && !params.extractAudioOnly) 0f else (clip.volume * params.volumeGain).coerceIn(0f, 3f)
+
+                val clipAudioProcs = buildList<AudioProcessor> {
+                    if (!params.muteAudio && (params.denoiseEnabled || abs(effGain - 1f) > 0.02f || (isFirst && params.fadeInMs > 0L) || (isLast && params.fadeOutMs > 0L))) {
+                        add(
+                            LuminaAudioEffectsProcessor(
+                                denoiseEnabled = params.denoiseEnabled,
+                                denoiseStrength = params.denoiseStrength,
+                                denoiseMode = params.denoiseMode,
+                                volumeGain = effGain,
+                                fadeInMs = if (isFirst) params.fadeInMs else 0L,
+                                fadeOutMs = if (isLast) params.fadeOutMs else 0L,
+                                totalDurationMs = clip.outputDurationMs
+                            )
+                        )
+                    }
+                    if (!params.muteAudio && abs(effSpeed - 1f) > 0.02f) {
+                        add(SonicAudioProcessor().apply { setSpeed(effSpeed) })
+                    }
+                }
+
+                val clipVideoEffects = buildList<Effect> {
+                    if (!params.extractAudioOnly) {
+                        addAll(baseVideoEffects)
+                        if (abs(effSpeed - 1f) > 0.02f) {
+                            add(SpeedChangeEffect(effSpeed))
+                        }
+                    }
+                }
+
+                val mediaItem = if (clip.reverse && !params.extractAudioOnly) {
+                    val tmpRev = File(context.cacheDir, "clip_rev_${System.nanoTime()}_$idx.mp4")
+                    tempFiles.add(tmpRev)
+                    val baseP = stabEnd + prepShare * (revDone.toFloat() / reversedCount.coerceAtLeast(1))
+                    val revRes = VideoReverseEngine.reverseVideoClip(
+                        context = context,
+                        uri = inputUri,
+                        startMs = clip.startMs,
+                        endMs = clip.endMs,
+                        outputFile = tmpRev,
+                        includeAudio = !params.muteAudio,
+                        onProgress = { p, msg ->
+                            onProgress(baseP + p * (prepShare / reversedCount.coerceAtLeast(1)), msg)
+                        }
+                    )
+                    revDone++
+                    if (revRes.isSuccess && tmpRev.exists()) {
+                        M3MediaItem.fromUri(Uri.fromFile(tmpRev))
+                    } else {
+                        M3MediaItem.Builder()
+                            .setUri(inputUri)
+                            .setClippingConfiguration(
+                                M3MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(clip.startMs)
+                                    .setEndPositionMs(clip.endMs)
+                                    .build()
+                            )
+                            .build()
+                    }
+                } else {
+                    M3MediaItem.Builder()
+                        .setUri(inputUri)
+                        .setClippingConfiguration(
+                            M3MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(clip.startMs)
+                                .setEndPositionMs(clip.endMs)
+                                .build()
+                        )
                         .build()
-                )
-                .build()
-            EditedMediaItem.Builder(mediaItem)
-                .setRemoveAudio(params.muteAudio && !params.extractAudioOnly)
-                .setRemoveVideo(params.extractAudioOnly)
-                .setEffects(Effects(audioProcessors, videoEffects))
-                .build()
-        }
+                }
 
-        val composition = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
-        val baseProgress = if (trajectory != null) 0.32f else 0.0f
-        val span = 1f - baseProgress
-        val statusPrefix = buildString {
-            if (params.stabilizeEnabled) append("Stabilizing")
-            if (params.denoiseEnabled) {
-                if (isNotEmpty()) append(" + ")
-                append("Denoising")
+                EditedMediaItem.Builder(mediaItem)
+                    .setRemoveAudio(params.muteAudio && !params.extractAudioOnly)
+                    .setRemoveVideo(params.extractAudioOnly)
+                    .setEffects(Effects(clipAudioProcs, clipVideoEffects))
+                    .build()
             }
-            if (isEmpty()) append("Rendering")
-        }
 
-        return AudioToolsEngine.runTransformer(
-            context = context,
-            composition = composition,
-            outputFile = outputFile,
-            audioMime = if (params.muteAudio && !params.extractAudioOnly) null else MimeTypes.AUDIO_AAC,
-            videoMime = if (params.extractAudioOnly) null else params.codec.mime,
-            onProgress = { p, _ ->
-                onProgress(baseProgress + p * span, "$statusPrefix ${(p * 100).toInt()}%")
+            val composition = Composition.Builder(listOf(EditedMediaItemSequence.Builder(items).build())).build()
+            val baseProgress = stabEnd + prepShare
+            val span = (1f - baseProgress).coerceAtLeast(0.1f)
+            val statusPrefix = buildString {
+                if (reversedCount > 0) append("Reversed + ")
+                if (params.stabilizeEnabled) append("Stabilizing")
+                if (params.denoiseEnabled) {
+                    if (isNotEmpty() && !endsWith("+ ")) append(" + ")
+                    append("Denoising")
+                }
+                if (isEmpty() || endsWith("+ ")) append("Rendering")
             }
-        )
+
+            return AudioToolsEngine.runTransformer(
+                context = context,
+                composition = composition,
+                outputFile = outputFile,
+                audioMime = if (params.muteAudio && !params.extractAudioOnly) null else MimeTypes.AUDIO_AAC,
+                videoMime = if (params.extractAudioOnly) null else params.codec.mime,
+                onProgress = { p, _ ->
+                    onProgress(baseProgress + p * span, "$statusPrefix ${(p * 100).toInt()}%")
+                }
+            )
+        } finally {
+            tempFiles.forEach { runCatching { it.delete() } }
+        }
     }
 
     /** Concatenate multiple videos seamlessly into one MP4! */
@@ -342,7 +400,7 @@ object VideoToolsEngine {
     ): Result<File> {
         if (uris.size < 2) return Result.failure(IllegalArgumentException("Select at least 2 videos"))
         val items = uris.map { uri -> EditedMediaItem.Builder(M3MediaItem.fromUri(uri)).build() }
-        val composition = Composition.Builder(listOf(EditedMediaItemSequence(items))).build()
+        val composition = Composition.Builder(listOf(EditedMediaItemSequence.Builder(items).build())).build()
         return AudioToolsEngine.runTransformer(
             context = context,
             composition = composition,
@@ -377,7 +435,7 @@ object VideoToolsEngine {
                     )
                     .build()
             ).build()
-            val comp = Composition.Builder(listOf(EditedMediaItemSequence(listOf(item)))).build()
+            val comp = Composition.Builder(listOf(EditedMediaItemSequence.Builder(listOf(item)).build())).build()
             val res = AudioToolsEngine.runTransformer(
                 context, comp, out,
                 audioMime = MimeTypes.AUDIO_AAC,

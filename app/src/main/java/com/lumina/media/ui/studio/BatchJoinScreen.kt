@@ -62,10 +62,11 @@ fun BatchJoinScreen(
     isVideo: Boolean,
     exportJobs: ExportJobManager,
     appScope: CoroutineScope,
+    initialUris: List<Uri> = emptyList(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var uris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var uris by remember(initialUris) { mutableStateOf(initialUris) }
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(15)) { picked ->
         if (picked.isNotEmpty()) uris = (uris + picked).distinct()
