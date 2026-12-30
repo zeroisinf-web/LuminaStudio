@@ -2,26 +2,27 @@
 
 Modern pure **black-and-white monochrome** Android media explorer, photo editor, automatic perfect-fit collage maker, music player, and multi-trim audio/video studio — built for **one-hand bottom ergonomics** with Kotlin, Jetpack Compose, Material 3, Coil 3, and Media3 Transformer.
 
-## Download APK (v5.0.0)
+## Download APK (v6.0.0)
 
-**[Download YouExplore-v5.0.apk](https://github.com/zeroisinf-web/LuminaStudio/raw/downloads/YouExplore-v5.0.apk)** — signed release APK (v2-signed, Android 8.0–15 / API 26–35).
+**[Download YouExplore-v6.0.apk](https://github.com/zeroisinf-web/LuminaStudio/raw/downloads/YouExplore-v6.0.apk)** — signed release APK (v2-signed, Android 8.0–15 / API 26–35).
 
-Enable *Install unknown apps* if prompted and open the downloaded APK (upgrades seamlessly over v1/v2/v3/v4).
+Enable *Install unknown apps* if prompted and open the downloaded APK (upgrades seamlessly over v1–v5).
 
-## What's New in v5.0.0
+## What's New in v6.0.0
 
-- **CapCut-Style B&W Video & Audio Clip Editor**:
-  - Large preview stage with expand toggle, transport row (`Play/Pause`, `Split`, `Reverse`, `Undo`, `Redo`), and **fixed center vertical white playhead** over a **two-finger pinch-to-zoom** (plus `−`/`+`) sequential clip timeline.
-  - **Break & Rearrange Anywhere**: Split clips at the center playhead, **Delete**, **Duplicate**, **Move Left/Right**, and **hold & drag thick white clip edges** to resize start/end with live scrubbing and `IN`/`OUT` tooltip.
-  - **Per-Clip Speed (`0.25×–4×`) & True Reverse**: Speed up/slow down individual clips (or apply to all), plus real **frame-by-frame reversed video + reversed audio** rendering (pure Android `MediaCodec`/`MediaMuxer`, zero FFmpeg).
-  - **Zero Bloat**: Focused tool strip (`Split`, `Delete`, `Left`, `Right`, `Dup`, `Speed`, `Reverse`, `Audio`, `Denoise`, `Stab`, `More`) with collapsible monochrome drawers.
-- **Whole-Storage Search in Files**: Search across **all internal storage** right from Explore root or inside any folder — instant `MediaStore.Files` results + cancellable BFS scan, `All Storage` / `This Folder` toggle, type filters (`All`, `Photos`, `Videos`, `Audio`, `Docs`, `APK`, `Folders`), and parent path display on every hit.
-- **Move & Copy Selected Photos to Album**: New **`Move`** and **`Copy`** buttons in the Photos selection bar opening a Liquid Glass **Album Picker Sheet** with existing albums + **`+ New Album`** (zero-copy rename when permitted, Scoped-Storage `MediaStore` safe otherwise).
-- **Smart Share-to-YouExplore Routing**: Registered `ACTION_SEND` & `ACTION_SEND_MULTIPLE` (plus `onNewIntent`) for images, videos, and audio — sharing into YouExplore opens a relevant action sheet (Collage / Stitch V / Stitch H / Photo Editor / Video Edit / Denoise / Stabilize / Join Videos / Join Audio / Play Now).
-- **Monochrome Liquid Glass UI (ColorOS 17 / iOS Style)**: Frosted translucent vertical sheen fills and crisp diagonal specular rim borders across `GlassCard`, `SegmentedPillBar`, `FilterChipPill`, `ThumbIconButton`, and `FloatingBottomNav` while preserving pure B&W OLED contrast.
+- **Real GPU Liquid Glass UI (ColorOS 17 / iOS Style)**:
+  - Powered by **`dev.chrisbanes.haze:haze:1.1.1`** real-time hardware `RenderEffect` backdrop blur (`blurRadius = 26–30dp`) + frosted micro-grain (`noiseFactor = 0.055f`) on Android 12+ (with graceful frosted fallback on Android 8–11).
+  - Converted **Photos**, **Files**, **Music**, and **Studio** to **edge-to-edge full-bleed scrolling** underneath the floating frosted docks and floating bottom navigation capsule, so actual photos, videos, albums, and cards visibly blur and glow behind the glass in real time!
+  - Added delicate ambient monochrome silver mist depth on the OLED background, curved inner-top specular caustic highlights, diagonal Fresnel glass rims, and a **bouncy spring-animated sliding active pill** inside `FloatingBottomNav`.
+- **Export as Copy (Next to Original) OR Overwrite Original**:
+  - **Video & Audio (`MediaEditorScreen`)** and **Photo (`PhotoEditorScreen`)** now show an Export/Save sheet displaying the exact original folder (`DCIM/Camera`, `Movies/...`, `Download/...`, `Music/...`) with:
+    - **Save as Copy (Near Original)** — writes `<name>_edit.<ext>` right beside the source clip/photo via `RELATIVE_PATH` / sibling file write.
+    - **Overwrite Original** — atomic temp-and-rename swap when writable, or native Android 11+ `MediaStore.createWriteRequest` confirmation before overwriting safely in place.
+  - **Collages (`CollageEditorScreen`)** also save right beside the first source photo (with `Pictures/YouExplore` fallback).
 
-## Previous Highlights (v4.0.0)
+## Previous Highlights (v5.0.0)
 
-- **Files Select Pill & Multi-Rename**: Explicit `Select` button, circular checkboxes, image thumbnails, conflict-free slide-finger multi-select, and live Before → After batch rename.
-- **Collage Double-Tap Fit & Draggable Seams**: Double-tap any photo to snap Fit ↔ Fill and drag internal seam pill handles live.
-- **Fonts & Sizes in Settings**: Offline bundled **Google Sans**, **Mukta**, **OnePlus Sans** (Manrope), **Nothing OS** (Doto + Space Grotesk), and **System**, plus 4 scale presets.
+- **CapCut-Style B&W Video & Audio Clip Editor**: Fixed center vertical white playhead, two-finger pinch zoom, split, delete, duplicate, move left/right, drag-edge resize, per-clip speed (`0.25×–4×`), and true frame-by-frame video + audio reverse.
+- **Whole-Storage Search in Files**: Instant `MediaStore.Files` + BFS scan across all internal storage with scope toggle and file-type filters.
+- **Move & Copy Selected Photos to Album**: Existing albums + `+ New Album` with Scoped-Storage safety.
+- **Share-to-YouExplore Routing**: `ACTION_SEND` / `ACTION_SEND_MULTIPLE` action sheet targeting the right YouExplore feature.

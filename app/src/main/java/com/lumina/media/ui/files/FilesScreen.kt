@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,11 +79,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -110,10 +113,12 @@ import coil3.compose.AsyncImage
 import com.lumina.media.core.ui.EmptyStateView
 import com.lumina.media.core.ui.FilterChipPill
 import com.lumina.media.core.ui.GlassCard
+import com.lumina.media.core.ui.LocalHazeState
 import com.lumina.media.core.ui.PermissionHelper
 import com.lumina.media.core.ui.SegmentedPillBar
 import com.lumina.media.core.ui.SegmentedStorageRing
 import com.lumina.media.core.ui.ThumbIconButton
+import com.lumina.media.core.ui.liquidGlass
 import com.lumina.media.core.util.BatchRenameMode
 import com.lumina.media.core.util.BatchRenameSpec
 import com.lumina.media.core.util.FileRenameHelper
@@ -132,6 +137,8 @@ import com.lumina.media.data.repo.FileSortBy
 import com.lumina.media.data.repo.MediaViewMode
 import com.lumina.media.data.repo.TrashRepository
 import com.lumina.media.engine.cleaner.DuplicateCleanerEngine
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -159,6 +166,7 @@ fun FilesScreen(
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val filesHaze = remember { HazeState() }
 
     var activeTab by remember { mutableIntStateOf(0) }
     val rootPath = remember { fileRepo.rootDir.absolutePath }
@@ -266,7 +274,8 @@ fun FilesScreen(
         while (autoScrollGrid != 0f) { gridState.scrollBy(autoScrollGrid); delay(16L) }
     }
 
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().haze(filesHaze)) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text(
                 text = when {
@@ -316,11 +325,11 @@ fun FilesScreen(
                                     icon = Icons.Rounded.Search,
                                     title = "No matches in storage",
                                     subtitle = "Try another filename, extension, or filter.",
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).padding(bottom = 140.dp)
                                 )
                             } else {
                                 LazyColumn(
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -349,7 +358,7 @@ fun FilesScreen(
                         }
                     } else if (currentPath == null) {
                         LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 220.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -435,13 +444,13 @@ fun FilesScreen(
                                     icon = Icons.Rounded.Folder,
                                     title = "Empty folder",
                                     subtitle = if (hasAllFiles) "Tap + below to create a folder or paste." else "Enable All Files Access to read system folders.",
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).padding(bottom = 140.dp)
                                 )
                             } else if (viewMode == MediaViewMode.GRID) {
                                 LazyVerticalGrid(
                                     state = gridState,
                                     columns = GridCells.Fixed(3),
-                                    contentPadding = PaddingValues(12.dp),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 220.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
@@ -503,7 +512,7 @@ fun FilesScreen(
                             } else {
                                 LazyColumn(
                                     state = listState,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -569,7 +578,7 @@ fun FilesScreen(
                     val videos = visualMedia.filter { it.kind == MediaKind.VIDEO }
                     val large = (visualMedia + audioMedia).filter { it.sizeBytes > 25_000_000L }.sortedByDescending { it.sizeBytes }
                     if (selectedCat == null) {
-                        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
                             val cats = listOf(
                                 Triple("Images", "${photos.size} · ${Formatters.bytes(photos.sumOf { it.sizeBytes })}", Icons.Rounded.Image),
                                 Triple("Videos", "${videos.size} · ${Formatters.bytes(videos.sumOf { it.sizeBytes })}", Icons.Rounded.VideoLibrary),
@@ -598,7 +607,7 @@ fun FilesScreen(
                             "Audio" -> audioMedia
                             else -> large
                         }
-                        LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                             items(list, key = { "${it.kind}_${it.id}" }) { item ->
                                 GlassCard(cornerRadius = 14.dp, onClick = {
                                     if (item.kind == MediaKind.AUDIO) onEditAudio(item) else onOpenMediaItem(item, list)
@@ -627,7 +636,7 @@ fun FilesScreen(
                 }
 
                 2 -> {
-                    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
                         item {
                             GlassCard(cornerRadius = 22.dp) {
                                 Column(modifier = Modifier.padding(18.dp)) {
@@ -736,17 +745,24 @@ fun FilesScreen(
             }
         }
 
-        // Solid Non-Overlapping One-Hand Bottom Explorer Dock
+        } // end Column.haze(filesHaze)
+
+        // Floating REAL GPU-blurred Liquid Glass Explorer Dock (clears FloatingBottomNav!)
+        CompositionLocalProvider(LocalHazeState provides filesHaze) {
         Column(
-            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 14.dp, end = 14.dp, bottom = 82.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             AnimatedVisibility(visible = searchOpen && activeTab == 0 && !selectionMode) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (currentPath != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChipPill("All Storage", searchWholeStorage, { searchWholeStorage = true })
-                            FilterChipPill("This Folder", !searchWholeStorage, { searchWholeStorage = false; searchTypeFilter = "All" })
+                            FilterChipPill("All Storage", searchWholeStorage, { searchWholeStorage = true }, blurBackdrop = true)
+                            FilterChipPill("This Folder", !searchWholeStorage, { searchWholeStorage = false; searchTypeFilter = "All" }, blurBackdrop = true)
                         }
                     }
                     if (searchWholeStorage || currentPath == null) {
@@ -755,7 +771,7 @@ fun FilesScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf("All", "Photos", "Videos", "Audio", "Docs", "APK", "Folders").forEach { kind ->
-                                FilterChipPill(kind, searchTypeFilter == kind, { searchTypeFilter = kind })
+                                FilterChipPill(kind, searchTypeFilter == kind, { searchTypeFilter = kind }, blurBackdrop = true)
                             }
                         }
                     }
@@ -770,6 +786,14 @@ fun FilesScreen(
                         },
                         singleLine = true,
                         shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f)
+                        ),
                         trailingIcon = {
                             Icon(
                                 Icons.Rounded.Close,
@@ -786,7 +810,7 @@ fun FilesScreen(
             }
 
             AnimatedVisibility(visible = clipboardPaths.isNotEmpty() && activeTab == 0 && currentPath != null) {
-                GlassCard(cornerRadius = 20.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                GlassCard(cornerRadius = 20.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, blurBackdrop = true) {
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${clipboardPaths.size} to ${if (clipboardIsMove) "move" else "copy"}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                         TextButton(onClick = { clipboardPaths = emptyList() }) { Text("Cancel") }
@@ -808,7 +832,7 @@ fun FilesScreen(
 
             // Full Batch Action Bar (Copy, Move, Single/Multi-Rename, Share, Zip, Delete, Select All!)
             AnimatedVisibility(visible = selectionMode && activeTab == 0) {
-                GlassCard(cornerRadius = 22.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                GlassCard(cornerRadius = 22.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, blurBackdrop = true) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -882,19 +906,23 @@ fun FilesScreen(
                                 clearSelection()
                             }
                         }
-                    }, size = 40.dp)
+                    }, size = 40.dp, blurBackdrop = true)
                     if (activeTab == 0) {
-                        val pillBg = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
                         val pillFg = if (selectionMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        Surface(
-                            color = pillBg,
-                            contentColor = pillFg,
-                            shape = CircleShape,
-                            modifier = Modifier
+                        val pillMod = if (selectionMode) {
+                            Modifier
                                 .height(40.dp)
-                                .border(0.8.dp, if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
                                 .clip(CircleShape)
-                                .clickable { if (selectionMode) clearSelection() else selectModeActive = true }
+                                .background(MaterialTheme.colorScheme.primary)
+                                .border(0.8.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        } else {
+                            Modifier
+                                .height(40.dp)
+                                .liquidGlass(shape = CircleShape, useBackdropBlur = true, blurRadius = 20.dp)
+                        }
+                        Box(
+                            modifier = pillMod.clickable { if (selectionMode) clearSelection() else selectModeActive = true },
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -911,25 +939,26 @@ fun FilesScreen(
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        ThumbIconButton(Icons.Rounded.Search, "Search Storage", { searchOpen = !searchOpen; if (!searchOpen) { folderQuery = ""; searchTypeFilter = "All" } }, active = searchOpen, size = 40.dp)
-                        ThumbIconButton(Icons.AutoMirrored.Rounded.Sort, "View & Sort", { showViewSortSheet = true }, size = 40.dp)
+                        ThumbIconButton(Icons.Rounded.Search, "Search Storage", { searchOpen = !searchOpen; if (!searchOpen) { folderQuery = ""; searchTypeFilter = "All" } }, active = searchOpen, size = 40.dp, blurBackdrop = true)
+                        ThumbIconButton(Icons.AutoMirrored.Rounded.Sort, "View & Sort", { showViewSortSheet = true }, size = 40.dp, blurBackdrop = true)
                         if (currentPath != null) {
-                            ThumbIconButton(Icons.Rounded.CreateNewFolder, "New Folder", { showNewFolderDialog = true }, size = 40.dp)
+                            ThumbIconButton(Icons.Rounded.CreateNewFolder, "New Folder", { showNewFolderDialog = true }, size = 40.dp, blurBackdrop = true)
                         }
                     }
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SegmentedPillBar(listOf("Local", "Library", "Clean"), activeTab, { activeTab = it }, modifier = Modifier.weight(1f))
+                SegmentedPillBar(listOf("Local", "Library", "Clean"), activeTab, { activeTab = it }, blurBackdrop = true, modifier = Modifier.weight(1f))
                 if (activeTab == 0 && currentPath == null && !isGlobalSearchActive) {
                     ThumbIconButton(Icons.Rounded.Search, "Search All Storage", {
                         searchWholeStorage = true
                         searchOpen = !searchOpen
                         if (!searchOpen) { folderQuery = ""; searchTypeFilter = "All" }
-                    }, active = searchOpen, size = 42.dp)
+                    }, active = searchOpen, size = 42.dp, blurBackdrop = true)
                 }
             }
         }
+        } // end CompositionLocalProvider(LocalHazeState)
     }
 
     // Multi-Rename Studio Dialog with Live Before -> After Preview!

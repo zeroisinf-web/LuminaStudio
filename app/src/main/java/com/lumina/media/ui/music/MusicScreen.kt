@@ -84,6 +84,8 @@ import com.lumina.media.core.util.MediaSorter
 import com.lumina.media.data.model.MediaItem
 import com.lumina.media.data.player.AudioPlayerController
 import com.lumina.media.data.player.AudioPlayerState
+import androidx.compose.foundation.layout.navigationBarsPadding
+import dev.chrisbanes.haze.haze
 import com.lumina.media.data.repo.MediaSortBy
 import com.lumina.media.data.repo.MediaViewMode
 
@@ -117,79 +119,83 @@ fun MusicScreen(
         MediaSorter.sortMedia(base, sortBy)
     }
 
-    // Strict overlap-free Column: Header -> weight(1f) List -> Bottom Dock
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-            Text("Music", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
-            Text("${filtered.size} tracks · ${sortBy.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    val musicHaze = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (filtered.isEmpty()) {
-                EmptyStateView(
-                    icon = Icons.Rounded.MusicNote,
-                    title = "No audio files",
-                    subtitle = "MP3, M4A, WAV, FLAC and voice memos appear here.",
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            } else {
-                when (tab) {
-                    0 -> if (viewMode == MediaViewMode.GRID) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(filtered, key = { _, t -> t.id }) { idx, track ->
-                                val isCurrent = playerState.currentTrack?.id == track.id
-                                TrackGridCard(track, isCurrent, { playerController.playQueue(filtered, idx) }, { onEditAudio(track) })
+    // Edge-to-edge scrolling tracks underneath REAL GPU-blurred Liquid Glass dock & nav bar!
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().haze(musicHaze)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Text("Music", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+                Text("${filtered.size} tracks · ${sortBy.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (filtered.isEmpty()) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "No audio files",
+                        subtitle = "MP3, M4A, WAV, FLAC and voice memos appear here.",
+                        modifier = Modifier.align(Alignment.Center).padding(bottom = 140.dp)
+                    )
+                } else {
+                    when (tab) {
+                        0 -> if (viewMode == MediaViewMode.GRID) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 220.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(filtered, key = { _, t -> t.id }) { idx, track ->
+                                    val isCurrent = playerState.currentTrack?.id == track.id
+                                    TrackGridCard(track, isCurrent, { playerController.playQueue(filtered, idx) }, { onEditAudio(track) })
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(filtered, key = { _, t -> t.id }) { idx, track ->
+                                    val isCurrent = playerState.currentTrack?.id == track.id
+                                    TrackRow(track, isCurrent, isCurrent && playerState.isPlaying, { playerController.playQueue(filtered, idx) }, { onEditAudio(track) })
+                                }
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(filtered, key = { _, t -> t.id }) { idx, track ->
-                                val isCurrent = playerState.currentTrack?.id == track.id
-                                TrackRow(track, isCurrent, isCurrent && playerState.isPlaying, { playerController.playQueue(filtered, idx) }, { onEditAudio(track) })
-                            }
-                        }
-                    }
-                    1 -> {
-                        val groups = remember(filtered) { filtered.groupBy { it.artist }.entries.sortedByDescending { it.value.size } }
-                        LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                            itemsIndexed(groups) { _, (artist, list) ->
-                                GlassCard(cornerRadius = 16.dp, onClick = { playerController.playQueue(list, 0) }) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.onSurface)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(artist, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                            Text("${list.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        1 -> {
+                            val groups = remember(filtered) { filtered.groupBy { it.artist }.entries.sortedByDescending { it.value.size } }
+                            LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                                itemsIndexed(groups) { _, (artist, list) ->
+                                    GlassCard(cornerRadius = 16.dp, onClick = { playerController.playQueue(list, 0) }) {
+                                        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.onSurface)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(artist, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                                Text("${list.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurface)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
                             }
                         }
-                    }
-                    else -> {
-                        val folders = remember(filtered) { filtered.groupBy { it.bucketName }.entries.sortedByDescending { it.value.size } }
-                        LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                            itemsIndexed(folders) { _, (folder, list) ->
-                                GlassCard(cornerRadius = 16.dp, onClick = { playerController.playQueue(list, 0) }) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurface)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(folder, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                            Text("${list.size} files", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> {
+                            val folders = remember(filtered) { filtered.groupBy { it.bucketName }.entries.sortedByDescending { it.value.size } }
+                            LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                                itemsIndexed(folders) { _, (folder, list) ->
+                                    GlassCard(cornerRadius = 16.dp, onClick = { playerController.playQueue(list, 0) }) {
+                                        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurface)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(folder, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                                Text("${list.size} files", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurface)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
                             }
@@ -199,37 +205,40 @@ fun MusicScreen(
             }
         }
 
-        // Solid non-overlapping One-Hand Bottom Dock
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            playerState.currentTrack?.let { current ->
-                MiniPlayerBar(playerState, current, { showFullPlayer = true }, { playerController.togglePlayPause() }, { playerController.next() })
-            }
-            AnimatedVisibility(visible = searchOpen) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search tracks, artists…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SegmentedPillBar(listOf("Tracks", "Artists", "Folders"), tab, { tab = it }, modifier = Modifier.weight(1f))
-                ThumbIconButton(Icons.AutoMirrored.Rounded.Sort, "View & Sort", { showViewSortSheet = true }, size = 40.dp)
-                ThumbIconButton(Icons.Rounded.Search, "Search", { searchOpen = !searchOpen; if (!searchOpen) query = "" }, active = searchOpen, size = 40.dp)
+        // Floating REAL GPU-blurred Liquid Glass Dock (clears FloatingBottomNav!)
+        androidx.compose.runtime.CompositionLocalProvider(com.lumina.media.core.ui.LocalHazeState provides musicHaze) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 82.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                playerState.currentTrack?.let { current ->
+                    MiniPlayerBar(playerState, current, { showFullPlayer = true }, { playerController.togglePlayPause() }, { playerController.next() })
+                }
+                AnimatedVisibility(visible = searchOpen) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search tracks, artists…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SegmentedPillBar(listOf("Tracks", "Artists", "Folders"), tab, { tab = it }, blurBackdrop = true, modifier = Modifier.weight(1f))
+                    ThumbIconButton(Icons.AutoMirrored.Rounded.Sort, "View & Sort", { showViewSortSheet = true }, size = 40.dp, blurBackdrop = true)
+                    ThumbIconButton(Icons.Rounded.Search, "Search", { searchOpen = !searchOpen; if (!searchOpen) query = "" }, active = searchOpen, size = 40.dp, blurBackdrop = true)
+                }
             }
         }
     }

@@ -26,15 +26,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -46,12 +50,105 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
+
+/** Provides the active GPU backdrop-blur HazeState from the screen root to floating Liquid Glass surfaces. */
+val LocalHazeState = compositionLocalOf<HazeState?> { null }
 
 /**
- * Pure monochrome Liquid Glass surface (ColorOS 17 / iOS style):
- *  - Soft frosted translucent fill with top-down specular sheen
- *  - Crisp diagonal glass rim border catching top-left light
- *  - Guaranteed high-contrast LocalContentColor based on surface luminance
+ * REAL ColorOS 17 / iOS 26 Liquid Glass modifier:
+ *  - Live GPU `RenderEffect` backdrop blur of whatever scrolls behind it (via Haze 1.1.1 on Android 12+)
+ *  - Frosted micro-grain (`noiseFactor = 0.055f`)
+ *  - Translucent tint + curved top specular reflection + diagonal Fresnel rim stroke
+ *  - Graceful high-craft translucent frosted fallback on Android 8–11
+ */
+@Composable
+fun Modifier.liquidGlass(
+    shape: Shape,
+    hazeState: HazeState? = LocalHazeState.current,
+    blurRadius: Dp = 26.dp,
+    tintColor: Color? = null,
+    isDark: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.45f,
+    useBackdropBlur: Boolean = true
+): Modifier {
+    val resolvedTint = tintColor ?: if (isDark) {
+        Color(0xFF141414).copy(alpha = 0.46f)
+    } else {
+        Color(0xFFFFFFFF).copy(alpha = 0.62f)
+    }
+    val fallbackTint = if (isDark) {
+        Color(0xFF181818).copy(alpha = 0.84f)
+    } else {
+        Color(0xFFF7F7F7).copy(alpha = 0.88f)
+    }
+    val rimBrush = Brush.linearGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.50f),
+            Color.White.copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.28f)
+        ) else listOf(
+            Color.White,
+            Color.Black.copy(alpha = 0.12f),
+            Color.Black.copy(alpha = 0.06f),
+            Color.White.copy(alpha = 0.85f)
+        )
+    )
+    val sheenBrush = Brush.verticalGradient(
+        colors = if (isDark) listOf(
+            Color.White.copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.02f),
+            Color.Black.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.06f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.55f),
+            Color.White.copy(alpha = 0.08f),
+            Color.Black.copy(alpha = 0.03f),
+            Color.White.copy(alpha = 0.30f)
+        )
+    )
+    val baseMod = this.clip(shape)
+    val blurMod = if (useBackdropBlur && hazeState != null) {
+        baseMod.hazeChild(
+            state = hazeState,
+            shape = shape,
+            style = HazeStyle(
+                backgroundColor = if (isDark) Color(0xFF0A0A0A) else Color(0xFFF4F4F4),
+                tint = HazeTint(resolvedTint),
+                blurRadius = blurRadius,
+                noiseFactor = 0.055f,
+                fallbackTint = HazeTint(fallbackTint)
+            )
+        )
+    } else {
+        baseMod.background(if (isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.82f))
+    }
+    return blurMod
+        .background(sheenBrush)
+        .border(1.dp, rimBrush, shape)
+        .drawWithContent {
+            drawContent()
+            // Subtle inner top caustic highlight catching overhead light like curved glass
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = if (isDark) 0.42f else 0.90f),
+                        Color.Transparent
+                    )
+                ),
+                start = Offset(size.width * 0.12f, 1.2f),
+                end = Offset(size.width * 0.88f, 1.2f),
+                strokeWidth = 1.6f
+            )
+        }
+}
+
+/**
+ * Monochrome Liquid Glass Card (safe both over real Haze backdrops AND inside scrolling lists).
  */
 @Composable
 fun GlassCard(
@@ -59,45 +156,26 @@ fun GlassCard(
     cornerRadius: Dp = 22.dp,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     borderColor: Color = MaterialTheme.colorScheme.outline,
+    blurBackdrop: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val clickMod = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else Modifier
+    val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     val isDark = containerColor.luminance() < 0.45f
     val autoContentColor = if (isDark) Color.White else Color.Black
-    val glassFill = Brush.verticalGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.11f),
-            containerColor.copy(alpha = 0.72f),
-            Color.White.copy(alpha = 0.04f)
-        ) else listOf(
-            Color.White.copy(alpha = 0.92f),
-            containerColor.copy(alpha = 0.80f),
-            Color.Black.copy(alpha = 0.03f)
-        )
-    )
-    val rimBrush = Brush.linearGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.34f),
-            borderColor.copy(alpha = 0.18f),
-            Color.White.copy(alpha = 0.10f)
-        ) else listOf(
-            Color.White.copy(alpha = 0.95f),
-            Color.Black.copy(alpha = 0.16f),
-            Color.Black.copy(alpha = 0.08f)
-        )
-    )
+
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(glassFill)
-            .border(0.9.dp, rimBrush, shape)
+            .liquidGlass(
+                shape = shape,
+                tintColor = if (blurBackdrop) containerColor.copy(alpha = if (isDark) 0.52f else 0.68f) else null,
+                isDark = isDark,
+                useBackdropBlur = blurBackdrop
+            )
             .then(clickMod)
     ) {
-        androidx.compose.runtime.CompositionLocalProvider(
+        CompositionLocalProvider(
             androidx.compose.material3.LocalContentColor provides autoContentColor
         ) {
             content()
@@ -152,40 +230,20 @@ fun SectionHeader(
     }
 }
 
-/** Razor-clean monochrome Liquid Glass segmented pill bar with specular rim & haptic tick. */
+/** Razor-clean monochrome Liquid Glass segmented pill bar with optional real GPU backdrop blur. */
 @Composable
 fun SegmentedPillBar(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    blurBackdrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val shape = CircleShape
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
-    val glassBg = Brush.verticalGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.12f),
-            Color.White.copy(alpha = 0.06f)
-        ) else listOf(
-            Color.White.copy(alpha = 0.88f),
-            Color.Black.copy(alpha = 0.05f)
-        )
-    )
-    val rimBrush = Brush.linearGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.30f),
-            Color.White.copy(alpha = 0.09f)
-        ) else listOf(
-            Color.White.copy(alpha = 0.9f),
-            Color.Black.copy(alpha = 0.14f)
-        )
-    )
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(glassBg)
-            .border(0.9.dp, rimBrush, shape)
+            .liquidGlass(shape = shape, useBackdropBlur = blurBackdrop)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -229,32 +287,21 @@ fun FilterChipPill(
     selected: Boolean,
     onClick: () -> Unit,
     leadingIcon: ImageVector? = null,
+    blurBackdrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val bgBrush = if (selected) {
-        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
+    val chipMod = if (selected) {
+        modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary)
+            .border(0.9.dp, MaterialTheme.colorScheme.primary, CircleShape)
     } else {
-        Brush.verticalGradient(
-            if (isDark) listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.06f))
-            else listOf(Color.White.copy(alpha = 0.90f), Color.Black.copy(alpha = 0.05f))
-        )
-    }
-    val borderBrush = if (selected) {
-        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
-    } else {
-        Brush.linearGradient(
-            if (isDark) listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))
-            else listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.15f))
-        )
+        modifier.liquidGlass(shape = CircleShape, useBackdropBlur = blurBackdrop, blurRadius = 20.dp)
     }
     Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(bgBrush)
-            .border(0.9.dp, borderBrush, CircleShape)
+        modifier = chipMod
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -289,37 +336,26 @@ fun ThumbIconButton(
     onClick: () -> Unit,
     active: Boolean = false,
     size: Dp = 44.dp,
+    blurBackdrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
-    val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
-    } else {
-        Brush.verticalGradient(
-            if (isDark) listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f))
-            else listOf(Color.White.copy(alpha = 0.94f), Color.Black.copy(alpha = 0.06f))
-        )
-    }
-    val rimBrush = if (active) {
-        Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
-    } else {
-        Brush.linearGradient(
-            if (isDark) listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.10f))
-            else listOf(Color.White, Color.Black.copy(alpha = 0.14f))
-        )
-    }
-    Box(
-        modifier = modifier
+    val btnMod = if (active) {
+        modifier
             .size(size)
             .clip(CircleShape)
-            .background(bgBrush)
-            .border(0.9.dp, rimBrush, CircleShape)
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
+            .background(MaterialTheme.colorScheme.primary)
+    } else {
+        modifier
+            .size(size)
+            .liquidGlass(shape = CircleShape, useBackdropBlur = blurBackdrop, blurRadius = 20.dp)
+    }
+    Box(
+        modifier = btnMod.clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(20.dp))

@@ -15,6 +15,9 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -24,13 +27,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -60,6 +66,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,14 +78,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.media.core.theme.LuminaTheme
 import com.lumina.media.core.ui.ExportProgressBanner
+import com.lumina.media.core.ui.LocalHazeState
 import com.lumina.media.core.ui.PermissionHelper
+import com.lumina.media.core.ui.liquidGlass
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import com.lumina.media.data.model.AlbumBucket
 import com.lumina.media.data.model.MediaItem
 import com.lumina.media.data.model.MediaKind
@@ -243,6 +258,34 @@ private fun LuminaRootApp(
         }
     }
 
+    // Real Android 11+ system write-access sheet for Overwrite Original!
+    var pendingWriteCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val writeRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val cb = pendingWriteCallback
+        pendingWriteCallback = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            cb?.invoke()
+        } else {
+            Toast.makeText(context, "Write permission denied — use Save as Copy instead", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun requestWriteAccess(targetUri: Uri, onGranted: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(targetUri))
+                pendingWriteCallback = onGranted
+                writeRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            }.onFailure {
+                onGranted()
+            }
+        } else {
+            onGranted()
+        }
+    }
+
     fun requestDelete(itemsToDelete: List<MediaItem>) {
         if (itemsToDelete.isEmpty()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -342,15 +385,19 @@ private fun LuminaRootApp(
             return
         }
         is OverlayRoute.PhotoEdit -> {
-            PhotoEditorScreen(r.uri, { overlay = OverlayRoute.None }) {
-                refreshLibrary(); overlay = OverlayRoute.None
-            }
+            PhotoEditorScreen(
+                uri = r.uri,
+                onRequestWritePermission = { u, cb -> requestWriteAccess(u, cb) },
+                onBack = { overlay = OverlayRoute.None },
+                onExported = { refreshLibrary(); overlay = OverlayRoute.None }
+            )
             return
         }
         is OverlayRoute.MediaEdit -> {
             MediaEditorScreen(
                 uri = r.uri, isVideo = r.isVideo, displayName = r.name,
                 initialTab = r.tab, exportJobs = app.exportJobs, appScope = scope,
+                onRequestWritePermission = { u, cb -> requestWriteAccess(u, cb) },
                 onBack = { overlay = OverlayRoute.None; refreshLibrary() }
             )
             return
@@ -377,150 +424,194 @@ private fun LuminaRootApp(
         OverlayRoute.None -> Unit
     }
 
-    // Strict non-overlapping vertical Column: Export Banner (TOP) -> Content (weight(1f)) -> Bottom Nav!
-    Column(
+    val rootHazeState = remember { HazeState() }
+    val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.45f
+    val bgBase = MaterialTheme.colorScheme.background
+
+    // Edge-to-edge layered Liquid Glass architecture:
+    //  Layer 1 (rootHazeState source): subtle monochrome ambient depth + full-bleed scrollable tabs
+    //  Layer 2 (floating sibling, real GPU RenderEffect blur): top ExportProgressBanner + bottom Liquid Glass nav capsule!
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(bgBase)
     ) {
-        ExportProgressBanner(
-            job = jobs.firstOrNull(),
-            onDismiss = { app.exportJobs.dismiss(it) }
-        )
-
-        AnimatedContent(
-            targetState = activeTab,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "mainTab",
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        ) { tab ->
-            when (tab) {
-                0 -> PhotosScreen(
-                    items = visualMedia,
-                    albums = albums,
-                    favorites = prefs.favoriteUris,
-                    columns = prefs.galleryColumns,
-                    viewMode = prefs.photoViewMode,
-                    sortBy = prefs.photoSort,
-                    hasPermission = hasMediaPerm,
-                    onRequestPermission = { permLauncher.launch(PermissionHelper.requiredMediaPermissions()) },
-                    onChangeColumns = { c -> scope.launch { app.preferencesRepository.setGalleryColumns(c) } },
-                    onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setPhotoViewMode(m) } },
-                    onChangeSort = { s -> scope.launch { app.preferencesRepository.setPhotoSort(s) } },
-                    onOpenSettings = { overlay = OverlayRoute.Settings },
-                    onOpenItem = { item, list ->
-                        val idx = list.indexOfFirst { it.id == item.id && it.kind == item.kind }.coerceAtLeast(0)
-                        overlay = OverlayRoute.Viewer(list, idx)
-                    },
-                    onMakeCollage = { uris -> overlay = OverlayRoute.Collage(uris, CollageMode.AUTO_PERFECT_FIT) },
-                    onDeleteItems = { list -> requestDelete(list) },
-                    onEditPhoto = { item -> overlay = OverlayRoute.PhotoEdit(item.uri) },
-                    onTransferToAlbum = { selected, targetDir, albumName, isMove ->
-                        scope.launch {
-                            val res = app.mediaRepository.copyOrMoveToAlbum(selected, targetDir, albumName, isMove)
-                            val verb = if (isMove) "Moved" else "Copied"
-                            Toast.makeText(context, "$verb ${res.succeeded} item(s) to $albumName", Toast.LENGTH_SHORT).show()
-                            if (res.pendingDeleteSources.isNotEmpty()) {
-                                requestDelete(res.pendingDeleteSources)
-                            } else {
-                                refreshLibrary()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .haze(rootHazeState)
+                .drawBehind {
+                    // Subtle monochrome liquid silver mist so real glass refracts depth even on empty OLED areas
+                    val mistA = if (isDarkBg) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.055f)
+                    val mistB = if (isDarkBg) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.035f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(mistA, Color.Transparent),
+                            center = Offset(size.width * 0.16f, size.height * 0.14f),
+                            radius = size.width * 0.72f
+                        ),
+                        radius = size.width * 0.72f,
+                        center = Offset(size.width * 0.16f, size.height * 0.14f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(mistB, Color.Transparent),
+                            center = Offset(size.width * 0.88f, size.height * 0.76f),
+                            radius = size.width * 0.82f
+                        ),
+                        radius = size.width * 0.82f,
+                        center = Offset(size.width * 0.88f, size.height * 0.76f)
+                    )
+                }
+                .statusBarsPadding()
+        ) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "mainTab",
+                modifier = Modifier.fillMaxSize()
+            ) { tab ->
+                when (tab) {
+                    0 -> PhotosScreen(
+                        items = visualMedia,
+                        albums = albums,
+                        favorites = prefs.favoriteUris,
+                        columns = prefs.galleryColumns,
+                        viewMode = prefs.photoViewMode,
+                        sortBy = prefs.photoSort,
+                        hasPermission = hasMediaPerm,
+                        onRequestPermission = { permLauncher.launch(PermissionHelper.requiredMediaPermissions()) },
+                        onChangeColumns = { c -> scope.launch { app.preferencesRepository.setGalleryColumns(c) } },
+                        onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setPhotoViewMode(m) } },
+                        onChangeSort = { s -> scope.launch { app.preferencesRepository.setPhotoSort(s) } },
+                        onOpenSettings = { overlay = OverlayRoute.Settings },
+                        onOpenItem = { item, list ->
+                            val idx = list.indexOfFirst { it.id == item.id && it.kind == item.kind }.coerceAtLeast(0)
+                            overlay = OverlayRoute.Viewer(list, idx)
+                        },
+                        onMakeCollage = { uris -> overlay = OverlayRoute.Collage(uris, CollageMode.AUTO_PERFECT_FIT) },
+                        onDeleteItems = { list -> requestDelete(list) },
+                        onEditPhoto = { item -> overlay = OverlayRoute.PhotoEdit(item.uri) },
+                        onTransferToAlbum = { selected, targetDir, albumName, isMove ->
+                            scope.launch {
+                                val res = app.mediaRepository.copyOrMoveToAlbum(selected, targetDir, albumName, isMove)
+                                val verb = if (isMove) "Moved" else "Copied"
+                                Toast.makeText(context, "$verb ${res.succeeded} item(s) to $albumName", Toast.LENGTH_SHORT).show()
+                                if (res.pendingDeleteSources.isNotEmpty()) {
+                                    requestDelete(res.pendingDeleteSources)
+                                } else {
+                                    refreshLibrary()
+                                }
                             }
                         }
-                    }
-                )
+                    )
 
-                1 -> FilesScreen(
-                    storage = storage,
-                    visualMedia = visualMedia,
-                    audioMedia = audioMedia,
-                    showHidden = prefs.showHiddenFiles,
-                    viewMode = prefs.fileViewMode,
-                    sortBy = prefs.fileSort,
-                    onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setFileViewMode(m) } },
-                    onChangeSort = { s -> scope.launch { app.preferencesRepository.setFileSort(s) } },
-                    fileRepo = app.fileRepository,
-                    trashRepo = app.trashRepository,
-                    onOpenMediaItem = { item, list ->
-                        val idx = list.indexOfFirst { it.id == item.id && it.kind == item.kind }.coerceAtLeast(0)
-                        overlay = OverlayRoute.Viewer(list, idx)
-                    },
-                    onEditAudio = { item -> overlay = OverlayRoute.MediaEdit(item.uri, false, item.displayName, EditorInitialTab.TRIM) },
-                    onDeleteMedia = { item -> requestDelete(listOf(item)) },
-                    onRefreshMedia = { refreshLibrary() }
-                )
+                    1 -> FilesScreen(
+                        storage = storage,
+                        visualMedia = visualMedia,
+                        audioMedia = audioMedia,
+                        showHidden = prefs.showHiddenFiles,
+                        viewMode = prefs.fileViewMode,
+                        sortBy = prefs.fileSort,
+                        onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setFileViewMode(m) } },
+                        onChangeSort = { s -> scope.launch { app.preferencesRepository.setFileSort(s) } },
+                        fileRepo = app.fileRepository,
+                        trashRepo = app.trashRepository,
+                        onOpenMediaItem = { item, list ->
+                            val idx = list.indexOfFirst { it.id == item.id && it.kind == item.kind }.coerceAtLeast(0)
+                            overlay = OverlayRoute.Viewer(list, idx)
+                        },
+                        onEditAudio = { item -> overlay = OverlayRoute.MediaEdit(item.uri, false, item.displayName, EditorInitialTab.TRIM) },
+                        onDeleteMedia = { item -> requestDelete(listOf(item)) },
+                        onRefreshMedia = { refreshLibrary() }
+                    )
 
-                2 -> StudioHubScreen(
-                    onLaunchCollage = { mode ->
-                        pendingCollageMode = mode
-                        collagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    onLaunchPhotoEdit = {
-                        photoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    onToolSelected = { tool ->
-                        when (tool) {
-                            StudioToolAction.VIDEO_JOIN -> overlay = OverlayRoute.BatchJoin(isVideo = true)
-                            StudioToolAction.AUDIO_JOIN -> overlay = OverlayRoute.BatchJoin(isVideo = false)
-                            StudioToolAction.VIDEO_TRIM, StudioToolAction.VIDEO_OMIT, StudioToolAction.VIDEO_SPLIT -> {
-                                pendingVideoTab = EditorInitialTab.TRIM
-                                videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            StudioToolAction.VIDEO_STABILIZE -> {
-                                pendingVideoTab = EditorInitialTab.STABILIZE
-                                videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            StudioToolAction.VIDEO_DENOISE -> {
-                                pendingVideoTab = EditorInitialTab.DENOISE
-                                videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            StudioToolAction.VIDEO_TO_AUDIO, StudioToolAction.VIDEO_MUTE, StudioToolAction.VIDEO_SPEED, StudioToolAction.VIDEO_VOLUME -> {
-                                pendingVideoTab = EditorInitialTab.AUDIO
-                                videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            StudioToolAction.VIDEO_RESIZE, StudioToolAction.VIDEO_GIF, StudioToolAction.VIDEO_ROTATE,
-                            StudioToolAction.VIDEO_MIRROR, StudioToolAction.VIDEO_WATERMARK, StudioToolAction.VIDEO_FRAME, StudioToolAction.VIDEO_COLOR -> {
-                                pendingVideoTab = EditorInitialTab.VIDEO
-                                videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            StudioToolAction.AUDIO_CUT, StudioToolAction.AUDIO_OMIT, StudioToolAction.AUDIO_SPLIT -> {
-                                pendingAudioTab = EditorInitialTab.TRIM
-                                audioEditPicker.launch(arrayOf("audio/*"))
-                            }
-                            StudioToolAction.AUDIO_DENOISE -> {
-                                pendingAudioTab = EditorInitialTab.DENOISE
-                                audioEditPicker.launch(arrayOf("audio/*"))
-                            }
-                            StudioToolAction.AUDIO_VOLUME, StudioToolAction.AUDIO_SPEED, StudioToolAction.AUDIO_REVERSE, StudioToolAction.AUDIO_CONVERT -> {
-                                pendingAudioTab = EditorInitialTab.AUDIO
-                                audioEditPicker.launch(arrayOf("audio/*"))
+                    2 -> StudioHubScreen(
+                        onLaunchCollage = { mode ->
+                            pendingCollageMode = mode
+                            collagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onLaunchPhotoEdit = {
+                            photoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onToolSelected = { tool ->
+                            when (tool) {
+                                StudioToolAction.VIDEO_JOIN -> overlay = OverlayRoute.BatchJoin(isVideo = true)
+                                StudioToolAction.AUDIO_JOIN -> overlay = OverlayRoute.BatchJoin(isVideo = false)
+                                StudioToolAction.VIDEO_TRIM, StudioToolAction.VIDEO_OMIT, StudioToolAction.VIDEO_SPLIT -> {
+                                    pendingVideoTab = EditorInitialTab.TRIM
+                                    videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                StudioToolAction.VIDEO_STABILIZE -> {
+                                    pendingVideoTab = EditorInitialTab.STABILIZE
+                                    videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                StudioToolAction.VIDEO_DENOISE -> {
+                                    pendingVideoTab = EditorInitialTab.DENOISE
+                                    videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                StudioToolAction.VIDEO_TO_AUDIO, StudioToolAction.VIDEO_MUTE, StudioToolAction.VIDEO_SPEED, StudioToolAction.VIDEO_VOLUME -> {
+                                    pendingVideoTab = EditorInitialTab.AUDIO
+                                    videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                StudioToolAction.VIDEO_RESIZE, StudioToolAction.VIDEO_GIF, StudioToolAction.VIDEO_ROTATE,
+                                StudioToolAction.VIDEO_MIRROR, StudioToolAction.VIDEO_WATERMARK, StudioToolAction.VIDEO_FRAME, StudioToolAction.VIDEO_COLOR -> {
+                                    pendingVideoTab = EditorInitialTab.VIDEO
+                                    videoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                StudioToolAction.AUDIO_CUT, StudioToolAction.AUDIO_OMIT, StudioToolAction.AUDIO_SPLIT -> {
+                                    pendingAudioTab = EditorInitialTab.TRIM
+                                    audioEditPicker.launch(arrayOf("audio/*"))
+                                }
+                                StudioToolAction.AUDIO_DENOISE -> {
+                                    pendingAudioTab = EditorInitialTab.DENOISE
+                                    audioEditPicker.launch(arrayOf("audio/*"))
+                                }
+                                StudioToolAction.AUDIO_VOLUME, StudioToolAction.AUDIO_SPEED, StudioToolAction.AUDIO_REVERSE, StudioToolAction.AUDIO_CONVERT -> {
+                                    pendingAudioTab = EditorInitialTab.AUDIO
+                                    audioEditPicker.launch(arrayOf("audio/*"))
+                                }
                             }
                         }
-                    }
-                )
+                    )
 
-                else -> MusicScreen(
-                    tracks = audioMedia,
-                    playerController = app.audioPlayer,
-                    viewMode = prefs.musicViewMode,
-                    sortBy = prefs.musicSort,
-                    onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setMusicViewMode(m) } },
-                    onChangeSort = { s -> scope.launch { app.preferencesRepository.setMusicSort(s) } },
-                    onEditAudio = { track -> overlay = OverlayRoute.MediaEdit(track.uri, false, track.displayName, EditorInitialTab.TRIM) }
-                )
+                    else -> MusicScreen(
+                        tracks = audioMedia,
+                        playerController = app.audioPlayer,
+                        viewMode = prefs.musicViewMode,
+                        sortBy = prefs.musicSort,
+                        onChangeViewMode = { m -> scope.launch { app.preferencesRepository.setMusicViewMode(m) } },
+                        onChangeSort = { s -> scope.launch { app.preferencesRepository.setMusicSort(s) } },
+                        onEditAudio = { track -> overlay = OverlayRoute.MediaEdit(track.uri, false, track.displayName, EditorInitialTab.TRIM) }
+                    )
+                }
             }
         }
 
-        FloatingBottomNav(
-            selectedIndex = activeTab,
-            onSelect = { activeTab = it },
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
+        // Top floating Export Progress Banner (above haze source!)
+        CompositionLocalProvider(LocalHazeState provides rootHazeState) {
+            Box(modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
+                ExportProgressBanner(
+                    job = jobs.firstOrNull(),
+                    onDismiss = { app.exportJobs.dismiss(it) }
+                )
+            }
+
+            // REAL GPU-Blurred Liquid Glass Floating Bottom Navigation Capsule
+            FloatingBottomNav(
+                selectedIndex = activeTab,
+                onSelect = { activeTab = it },
+                hazeState = rootHazeState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
     }
 
     // Smart Share-to-YouExplore Action Sheet (routes shared photo/video/audio to the right feature!)
-    activeShareSheet?.let { (share, resolved) ->
+    activeShareSheet?.let { (_, resolved) ->
         ShareTargetSheet(
             items = resolved,
             onDismiss = { activeShareSheet = null },
@@ -528,7 +619,6 @@ private fun LuminaRootApp(
                 activeShareSheet = null
                 if (route != null) overlay = route
                 else {
-                    // Play shared audio directly inside Music player
                     val first = resolved.firstOrNull()
                     if (first != null && first.kind == MediaKind.AUDIO) {
                         app.audioPlayer.playQueue(resolved, 0)
@@ -692,10 +782,17 @@ private fun ShareOptionRow(
     }
 }
 
+/**
+ * REAL ColorOS 17 / iOS 26 Liquid Glass Floating Bottom Nav Capsule:
+ *  - Live GPU `RenderEffect` backdrop blur of photos/videos/lists scrolling behind it!
+ *  - Spring-animated sliding liquid-glass lens indicator pill!
+ *  - Crisp Fresnel diagonal specular rim + frosted grain!
+ */
 @Composable
 private fun FloatingBottomNav(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    hazeState: HazeState,
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
@@ -704,66 +801,96 @@ private fun FloatingBottomNav(
         Triple("Studio", Icons.Rounded.AutoAwesome, 2),
         Triple("Music", Icons.Rounded.MusicNote, 3)
     )
-    val isDark = MaterialTheme.colorScheme.background == Color(0xFF000000) || MaterialTheme.colorScheme.background == Color.Black
-    val capsuleFill = androidx.compose.ui.graphics.Brush.verticalGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.16f),
-            Color(0xFF141414).copy(alpha = 0.86f),
-            Color.White.copy(alpha = 0.06f)
-        ) else listOf(
-            Color.White.copy(alpha = 0.94f),
-            Color(0xFFF2F2F2).copy(alpha = 0.84f),
-            Color.Black.copy(alpha = 0.04f)
-        )
-    )
-    val rimBrush = androidx.compose.ui.graphics.Brush.linearGradient(
-        colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.40f),
-            Color.White.copy(alpha = 0.12f),
-            Color.White.copy(alpha = 0.22f)
-        ) else listOf(
-            Color.White,
-            Color.Black.copy(alpha = 0.16f),
-            Color.Black.copy(alpha = 0.10f)
-        )
-    )
-    Row(
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .clip(CircleShape)
-            .background(capsuleFill)
-            .border(1.dp, rimBrush, CircleShape)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .height(60.dp)
+            .liquidGlass(
+                shape = CircleShape,
+                hazeState = hazeState,
+                blurRadius = 30.dp,
+                tintColor = if (isDark) Color(0xFF0E0E0E).copy(alpha = 0.42f) else Color.White.copy(alpha = 0.54f),
+                isDark = isDark,
+                useBackdropBlur = true
+            )
+            .padding(5.dp)
     ) {
-        items.forEach { (label, icon, idx) ->
-            val selected = selectedIndex == idx
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onSelect(idx) }
+        val slotW = maxWidth / items.size
+        val indicatorX by animateDpAsState(
+            targetValue = slotW * selectedIndex,
+            animationSpec = spring(
+                stiffness = Spring.StiffnessMediumLow,
+                dampingRatio = 0.72f
+            ),
+            label = "glassNavPill"
+        )
+
+        // Sliding Liquid Glass active lens capsule
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorX)
+                .width(slotW)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        if (isDark) listOf(
+                            Color.White.copy(alpha = 0.96f),
+                            Color(0xFFE6E6E6)
+                        ) else listOf(
+                            Color(0xFF1A1A1A),
+                            Color.Black
+                        )
                     )
-                    .padding(horizontal = if (selected) 16.dp else 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
                 )
-                if (selected) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimary
+                .border(
+                    0.8.dp,
+                    if (isDark) Color.White else Color.Black.copy(alpha = 0.7f),
+                    CircleShape
+                )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (label, icon, idx) ->
+                val selected = selectedIndex == idx
+                val fg = if (selected) {
+                    if (isDark) Color.Black else Color.White
+                } else {
+                    MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(idx) }
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = fg,
+                        modifier = Modifier.size(20.dp)
                     )
+                    if (selected) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = fg,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

@@ -728,17 +728,19 @@ fun CollageEditorScreen(
                             val bmp = AutoCollageEngine.renderToBitmap(context, uris, layout, cfg)
                             if (bmp != null) {
                                 val outDims = "${bmp.width}×${bmp.height}"
-                                val saved = MediaSaver.saveBitmapToGallery(
-                                    context,
-                                    bmp,
-                                    "YouExplore_Collage_${Formatters.fileStamp()}",
-                                    subFolder = "YouExplore",
-                                    format = if (exportPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
-                                    quality = if (exportPng) 100 else 98
+                                val fmt = if (exportPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                                val saved = MediaSaver.saveBitmapNearOriginal(
+                                    context = context,
+                                    bitmap = bmp,
+                                    originalUri = uris.first(),
+                                    format = fmt,
+                                    quality = if (exportPng) 100 else 98,
+                                    suffix = "_collage_${Formatters.fileStamp()}"
                                 )
                                 bmp.recycle(); exporting = false
                                 if (saved != null) {
-                                    Toast.makeText(context, "Saved $outDims px to Pictures/YouExplore", Toast.LENGTH_LONG).show()
+                                    val loc = MediaSaver.resolveSourceLocation(context, uris.first(), "image/jpeg")
+                                    Toast.makeText(context, "Saved $outDims px to ${loc.folderLabel}", Toast.LENGTH_LONG).show()
                                     onExported(saved)
                                 }
                             } else {

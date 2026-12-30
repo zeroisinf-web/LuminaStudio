@@ -21,8 +21,8 @@ android {
         applicationId = "com.lumina.media"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "5.0.0"
+        versionCode = 6
+        versionName = "6.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -118,6 +118,9 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Real-time GPU RenderEffect backdrop blur for authentic Liquid Glass UI
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
 
     // Ultra-fast image & video thumbnail loading
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")

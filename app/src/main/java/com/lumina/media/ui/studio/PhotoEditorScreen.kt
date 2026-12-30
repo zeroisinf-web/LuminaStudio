@@ -37,11 +37,15 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,14 +69,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lumina.media.core.ui.FilterChipPill
 import com.lumina.media.core.ui.SegmentedPillBar
 import com.lumina.media.core.ui.ThumbIconButton
-import com.lumina.media.core.util.Formatters
+import com.lumina.media.core.util.ExportSaveMode
 import com.lumina.media.core.util.ImageUtils
 import com.lumina.media.core.util.MediaSaver
+import com.lumina.media.core.util.OverwriteResult
 import com.lumina.media.engine.photo.DrawStroke
 import com.lumina.media.engine.photo.PhotoAdjustments
 import com.lumina.media.engine.photo.PhotoEditorEngine
@@ -85,6 +91,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PhotoEditorScreen(
     uri: Uri,
+    onRequestWritePermission: (Uri, () -> Unit) -> Unit = { _, onOk -> onOk() },
     onBack: () -> Unit,
     onExported: (Uri) -> Unit
 ) {
@@ -102,7 +109,9 @@ fun PhotoEditorScreen(
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
+    var showSaveSheet by remember { mutableStateOf(false) }
     var previewSize by remember { mutableStateOf(IntSize(1, 1)) }
+    val sourceLoc = remember(uri) { MediaSaver.resolveSourceLocation(context, uri, "image/jpeg") }
 
     LaunchedEffect(uri) { sourcePreview = ImageUtils.decodeSampledBitmap(context, uri, 1280) }
     LaunchedEffect(sourcePreview, adjustments, strokes, annotations) {
@@ -274,31 +283,7 @@ fun PhotoEditorScreen(
                 ThumbIconButton(Icons.Rounded.Compare, "Compare", { showOriginal = !showOriginal }, active = showOriginal, size = 44.dp)
                 Spacer(Modifier.weight(1f))
                 Button(
-                    onClick = {
-                        if (saving) return@Button
-                        saving = true
-                        scope.launch {
-                            val full = ImageUtils.decodeSampledBitmap(context, uri, 3200)
-                            val rendered = full?.let {
-                                val r = withContext(Dispatchers.Default) { PhotoEditorEngine.renderEditedBitmap(it, adjustments, strokes, annotations) }
-                                if (it !== r) it.recycle()
-                                r
-                            }
-                            if (rendered != null) {
-                                val saved = MediaSaver.saveBitmapToGallery(
-                                    context, rendered, "YouExplore_Edit_${Formatters.fileStamp()}", subFolder = "YouExplore"
-                                )
-                                rendered.recycle(); saving = false
-                                if (saved != null) {
-                                    Toast.makeText(context, "Saved to Pictures/YouExplore", Toast.LENGTH_SHORT).show()
-                                    onExported(saved)
-                                }
-                            } else {
-                                saving = false
-                                Toast.makeText(context, "Save failed", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
+                    onClick = { if (!saving) showSaveSheet = true },
                     shape = CircleShape,
                     modifier = Modifier.height(44.dp)
                 ) {
@@ -309,6 +294,96 @@ fun PhotoEditorScreen(
                         Text("Save")
                     }
                 }
+            }
+        }
+    }
+
+    if (showSaveSheet) {
+        fun performSave(mode: ExportSaveMode) {
+            if (saving) return
+            showSaveSheet = false
+            saving = true
+            scope.launch {
+                val full = ImageUtils.decodeSampledBitmap(context, uri, 3200)
+                val rendered = full?.let {
+                    val r = withContext(Dispatchers.Default) { PhotoEditorEngine.renderEditedBitmap(it, adjustments, strokes, annotations) }
+                    if (it !== r) it.recycle()
+                    r
+                }
+                if (rendered == null) {
+                    saving = false
+                    Toast.makeText(context, "Save failed", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (mode == ExportSaveMode.OVERWRITE_ORIGINAL) {
+                    val res = MediaSaver.overwriteOriginalBitmap(context, uri, rendered)
+                    rendered.recycle()
+                    saving = false
+                    when (res) {
+                        OverwriteResult.SUCCESS -> {
+                            Toast.makeText(context, "Original photo replaced", Toast.LENGTH_SHORT).show()
+                            onExported(uri)
+                        }
+                        OverwriteResult.NEEDS_WRITE_PERMISSION -> {
+                            Toast.makeText(context, "Grant write access and try again", Toast.LENGTH_SHORT).show()
+                        }
+                        OverwriteResult.FAILED -> {
+                            Toast.makeText(context, "Could not overwrite original", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    val saved = MediaSaver.saveBitmapNearOriginal(context, rendered, uri, quality = 96)
+                    rendered.recycle()
+                    saving = false
+                    if (saved != null) {
+                        Toast.makeText(context, "Saved copy to ${sourceLoc.folderLabel}", Toast.LENGTH_SHORT).show()
+                        onExported(saved)
+                    } else {
+                        Toast.makeText(context, "Save failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSaveSheet = false },
+            containerColor = Color(0xFF141414),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Save Edited Photo", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text("Original folder: ${sourceLoc.folderLabel}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA3A3A3))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                Button(
+                    onClick = { performSave(ExportSaveMode.COPY_NEAR_ORIGINAL) },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Save as Copy (Next to Original)", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (sourceLoc.canDirectOverwrite || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+                            performSave(ExportSaveMode.OVERWRITE_ORIGINAL)
+                        } else {
+                            onRequestWritePermission(uri) { performSave(ExportSaveMode.OVERWRITE_ORIGINAL) }
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("Overwrite Original", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+                Text(
+                    "Overwrite replaces ${sourceLoc.displayName} permanently.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF8C8C8C)
+                )
             }
         }
     }

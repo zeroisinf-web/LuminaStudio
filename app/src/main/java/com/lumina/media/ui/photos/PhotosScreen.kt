@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -194,103 +197,106 @@ fun PhotosScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Minimal airy header — read-only title & count
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-        ) {
-            Text(
-                text = when {
-                    selectionMode -> "${selectedKeys.size} Selected"
-                    activeAlbum != null -> activeAlbum!!
-                    else -> "YouExplore"
-                },
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = when {
-                    selectionMode -> "Slide finger to select more"
-                    hasPermission -> "${filtered.size} items · ${viewMode.label} · ${sortBy.label}"
-                    else -> "Grant media access to begin"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    val photosHaze = remember { HazeState() }
 
-        // Content region takes exact remaining space — ZERO overlap with bottom dock!
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                !hasPermission -> EmptyStateView(
-                    icon = Icons.Rounded.PermMedia,
-                    title = "YouExplore",
-                    subtitle = "Pure monochrome media explorer & studio — 100% offline, zero ads.",
-                    actionLabel = "Grant Access",
-                    onAction = onRequestPermission,
-                    modifier = Modifier.align(Alignment.Center)
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().haze(photosHaze)) {
+            // Minimal airy header — read-only title & count
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = when {
+                        selectionMode -> "${selectedKeys.size} Selected"
+                        activeAlbum != null -> activeAlbum!!
+                        else -> "YouExplore"
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = when {
+                        selectionMode -> "Slide finger to select more"
+                        hasPermission -> "${filtered.size} items · ${viewMode.label} · ${sortBy.label}"
+                        else -> "Grant media access to begin"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                filter == PhotosFilter.ALBUMS && activeAlbum == null -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(albums, key = { it.name }) { album ->
-                            AlbumCard(album = album, onClick = { activeAlbum = album.name })
+            // Full-bleed content region scrolls UNDERNEATH real GPU-blurred Liquid Glass dock & nav bar!
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    !hasPermission -> EmptyStateView(
+                        icon = Icons.Rounded.PermMedia,
+                        title = "YouExplore",
+                        subtitle = "Pure monochrome media explorer & studio — 100% offline, zero ads.",
+                        actionLabel = "Grant Access",
+                        onAction = onRequestPermission,
+                        modifier = Modifier.align(Alignment.Center).padding(bottom = 140.dp)
+                    )
+
+                    filter == PhotosFilter.ALBUMS && activeAlbum == null -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 220.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(albums, key = { it.name }) { album ->
+                                AlbumCard(album = album, onClick = { activeAlbum = album.name })
+                            }
                         }
                     }
-                }
 
-                filtered.isEmpty() -> EmptyStateView(
-                    icon = Icons.Rounded.PermMedia,
-                    title = "Nothing found",
-                    subtitle = if (query.isNotBlank()) "No items match \"$query\"." else "Photos and videos on your device appear here.",
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                    filtered.isEmpty() -> EmptyStateView(
+                        icon = Icons.Rounded.PermMedia,
+                        title = "Nothing found",
+                        subtitle = if (query.isNotBlank()) "No items match \"$query\"." else "Photos and videos on your device appear here.",
+                        modifier = Modifier.align(Alignment.Center).padding(bottom = 140.dp)
+                    )
 
-                viewMode == MediaViewMode.LIST -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(filtered, key = { mediaKey(it) }) { media ->
-                            val key = mediaKey(media)
-                            val isSel = key in selectedKeys
-                            MediaListRow(
-                                item = media,
-                                selected = isSel,
-                                isFavorite = favorites.contains(media.uri.toString()),
-                                selectionMode = selectionMode,
-                                onClick = {
-                                    if (selectionMode) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewMode == MediaViewMode.LIST -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 220.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { mediaKey(it) }) { media ->
+                                val key = mediaKey(media)
+                                val isSel = key in selectedKeys
+                                MediaListRow(
+                                    item = media,
+                                    selected = isSel,
+                                    isFavorite = favorites.contains(media.uri.toString()),
+                                    selectionMode = selectionMode,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedKeys = if (isSel) selectedKeys - key else selectedKeys + key
+                                        } else onOpenItem(media, filtered)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         selectedKeys = if (isSel) selectedKeys - key else selectedKeys + key
-                                    } else onOpenItem(media, filtered)
-                                },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedKeys = if (isSel) selectedKeys - key else selectedKeys + key
-                                }
-                            )
+                                    }
+                                )
+                            }
                         }
                     }
-                }
 
-                else -> {
-                    // Grid with true Google-Photos slide-finger multi-select + edge auto-scroll!
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(columns),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                    else -> {
+                        // Grid with true Google-Photos slide-finger multi-select + edge auto-scroll!
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 220.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
@@ -369,140 +375,148 @@ fun PhotosScreen(
             }
         }
 
-        // Solid non-overlapping One-Hand Bottom Dock
-        if (hasPermission) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AnimatedVisibility(visible = searchOpen && !selectionMode) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search photos, videos, albums…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        singleLine = true,
-                        shape = CircleShape,
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.clickable { query = "" })
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+        } // end Column.haze(photosHaze)
 
-                if (selectionMode) {
-                    val selectedItems = filtered.filter { mediaKey(it) in selectedKeys }
-                    val photoUris = selectedItems.filter { it.kind == MediaKind.PHOTO }.map { it.uri }
-                    GlassCard(cornerRadius = 24.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DockAction(Icons.Rounded.Close, "Clear") { selectedKeys = emptySet() }
-                            DockAction(Icons.Rounded.SelectAll, "All") {
-                                selectedKeys = if (selectedKeys.size == filtered.size) emptySet() else filtered.map { mediaKey(it) }.toSet()
-                            }
-                            DockAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Move") {
-                                albumSheetIsMove = true
-                            }
-                            DockAction(Icons.Rounded.ContentCopy, "Copy") {
-                                albumSheetIsMove = false
-                            }
-                            if (photoUris.size >= 2) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = CircleShape,
-                                    modifier = Modifier.clickable {
-                                        onMakeCollage(photoUris)
+        // Floating REAL GPU-blurred Liquid Glass Dock (clears FloatingBottomNav!)
+        if (hasPermission) {
+            androidx.compose.runtime.CompositionLocalProvider(com.lumina.media.core.ui.LocalHazeState provides photosHaze) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 82.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AnimatedVisibility(visible = searchOpen && !selectionMode) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Search photos, videos, albums…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            singleLine = true,
+                            shape = CircleShape,
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.clickable { query = "" })
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (selectionMode) {
+                        val selectedItems = filtered.filter { mediaKey(it) in selectedKeys }
+                        val photoUris = selectedItems.filter { it.kind == MediaKind.PHOTO }.map { it.uri }
+                        GlassCard(cornerRadius = 24.dp, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, blurBackdrop = true) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DockAction(Icons.Rounded.Close, "Clear") { selectedKeys = emptySet() }
+                                DockAction(Icons.Rounded.SelectAll, "All") {
+                                    selectedKeys = if (selectedKeys.size == filtered.size) emptySet() else filtered.map { mediaKey(it) }.toSet()
+                                }
+                                DockAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Move") {
+                                    albumSheetIsMove = true
+                                }
+                                DockAction(Icons.Rounded.ContentCopy, "Copy") {
+                                    albumSheetIsMove = false
+                                }
+                                if (photoUris.size >= 2) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = CircleShape,
+                                        modifier = Modifier.clickable {
+                                            onMakeCollage(photoUris)
+                                            selectedKeys = emptySet()
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.AutoAwesomeMosaic, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Collage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+                                        }
+                                    }
+                                } else if (selectedItems.size == 1 && selectedItems.first().kind == MediaKind.PHOTO) {
+                                    DockAction(Icons.Rounded.Tune, "Edit") {
+                                        onEditPhoto(selectedItems.first())
                                         selectedKeys = emptySet()
                                     }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Rounded.AutoAwesomeMosaic, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Collage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
-                                    }
                                 }
-                            } else if (selectedItems.size == 1 && selectedItems.first().kind == MediaKind.PHOTO) {
-                                DockAction(Icons.Rounded.Tune, "Edit") {
-                                    onEditPhoto(selectedItems.first())
+                                DockAction(Icons.Rounded.Share, "Share") {
+                                    MediaSaver.shareMultiple(context, selectedItems.map { it.uri })
+                                    selectedKeys = emptySet()
+                                }
+                                DockAction(Icons.Rounded.DeleteOutline, "Del") {
+                                    onDeleteItems(selectedItems)
                                     selectedKeys = emptySet()
                                 }
                             }
-                            DockAction(Icons.Rounded.Share, "Share") {
-                                MediaSaver.shareMultiple(context, selectedItems.map { it.uri })
-                                selectedKeys = emptySet()
-                            }
-                            DockAction(Icons.Rounded.DeleteOutline, "Del") {
-                                onDeleteItems(selectedItems)
-                                selectedKeys = emptySet()
+                        }
+                    } else {
+                        if (activeAlbum == null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PhotosFilter.entries.forEach { f ->
+                                    FilterChipPill(f.label, filter == f, { filter = f }, blurBackdrop = true)
+                                }
                             }
                         }
-                    }
-                } else {
-                    // Two spacious non-overlapping rows: filters scroll freely, icon tools never crowd!
-                    if (activeAlbum == null) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            PhotosFilter.entries.forEach { f ->
-                                FilterChipPill(f.label, filter == f, { filter = f })
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (activeAlbum != null) {
+                                    ThumbIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { activeAlbum = null }, size = 40.dp, blurBackdrop = true)
+                                }
+                                FilterChipPill(
+                                    label = sortBy.label,
+                                    selected = false,
+                                    leadingIcon = Icons.AutoMirrored.Rounded.Sort,
+                                    blurBackdrop = true,
+                                    onClick = { showViewSortSheet = true }
+                                )
                             }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (activeAlbum != null) {
-                                ThumbIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { activeAlbum = null }, size = 40.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ThumbIconButton(
+                                    icon = if (viewMode == MediaViewMode.GRID) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                                    contentDescription = "View & Sort",
+                                    onClick = { showViewSortSheet = true },
+                                    size = 40.dp,
+                                    blurBackdrop = true
+                                )
+                                ThumbIconButton(
+                                    icon = Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    active = searchOpen,
+                                    onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" },
+                                    size = 40.dp,
+                                    blurBackdrop = true
+                                )
+                                ThumbIconButton(
+                                    icon = Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                    onClick = onOpenSettings,
+                                    size = 40.dp,
+                                    blurBackdrop = true
+                                )
                             }
-                            FilterChipPill(
-                                label = sortBy.label,
-                                selected = false,
-                                leadingIcon = Icons.AutoMirrored.Rounded.Sort,
-                                onClick = { showViewSortSheet = true }
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThumbIconButton(
-                                icon = if (viewMode == MediaViewMode.GRID) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                contentDescription = "View & Sort",
-                                onClick = { showViewSortSheet = true },
-                                size = 40.dp
-                            )
-                            ThumbIconButton(
-                                icon = Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                active = searchOpen,
-                                onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" },
-                                size = 40.dp
-                            )
-                            ThumbIconButton(
-                                icon = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                onClick = onOpenSettings,
-                                size = 40.dp
-                            )
                         }
                     }
                 }

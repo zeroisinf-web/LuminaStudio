@@ -64,9 +64,11 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -114,8 +116,10 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.ui.PlayerView
 import com.lumina.media.core.ui.FilterChipPill
+import com.lumina.media.core.util.ExportSaveMode
 import com.lumina.media.core.util.Formatters
 import com.lumina.media.core.util.MediaSaver
+import com.lumina.media.core.util.OverwriteResult
 import com.lumina.media.data.export.ExportJobManager
 import com.lumina.media.data.model.TimelineSegment
 import com.lumina.media.engine.dsp.AudioEditParams
@@ -172,12 +176,17 @@ fun MediaEditorScreen(
     initialTab: EditorInitialTab = EditorInitialTab.TRIM,
     exportJobs: ExportJobManager,
     appScope: CoroutineScope,
+    onRequestWritePermission: (Uri, () -> Unit) -> Unit = { _, onOk -> onOk() },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val sourceLoc = remember(uri, isVideo) {
+        MediaSaver.resolveSourceLocation(context, uri, if (isVideo) "video/mp4" else "audio/mp4")
+    }
+    var showExportSheet by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -384,13 +393,17 @@ fun MediaEditorScreen(
         }
     }
 
-    fun startExport(extractAudioOnly: Boolean = false) {
+    fun startExport(
+        extractAudioOnly: Boolean = false,
+        saveMode: ExportSaveMode = ExportSaveMode.COPY_NEAR_ORIGINAL
+    ) {
         if (clips.isEmpty()) return
         val base = displayName.substringBeforeLast('.').ifBlank { "YouExplore" }
         val stamps = Formatters.fileStamp()
         val hasReverse = clips.any { it.reverse }
         val jobTitle = when {
             extractAudioOnly -> "Extracting audio"
+            saveMode == ExportSaveMode.OVERWRITE_ORIGINAL -> "Overwriting original"
             hasReverse && isVideo -> "Reversing + Exporting"
             isVideo && stabilizeEnabled -> "Stabilizing video"
             denoiseEnabled -> "Removing noise"
@@ -400,8 +413,12 @@ fun MediaEditorScreen(
         Toast.makeText(context, "$jobTitle in background…", Toast.LENGTH_SHORT).show()
         onBack()
         appScope.launch(Dispatchers.IO) {
-            val res = if (isVideo && !extractAudioOnly) {
-                val outFile = File(context.cacheDir, "${base}_youexplore_$stamps.mp4")
+            val isVidOut = isVideo && !extractAudioOnly
+            val ext = if (isVidOut) "mp4" else if (extractAudioOnly) "m4a" else audioFormat.ext
+            val mime = if (isVidOut) "video/mp4" else if (extractAudioOnly) "audio/mp4" else audioFormat.mime
+            val tmpFile = File(context.cacheDir, "${base}_youexplore_$stamps.$ext")
+
+            val renderRes = if (isVidOut) {
                 VideoToolsEngine.exportVideo(
                     context = context,
                     inputUri = uri,
@@ -423,55 +440,67 @@ fun MediaEditorScreen(
                         resolution = resolution,
                         codec = codec
                     ),
-                    outputFile = outFile,
+                    outputFile = tmpFile,
                     onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-                ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, "video/mp4", "YouExplore"); f.delete(); s }
+                )
+            } else if (extractAudioOnly) {
+                VideoToolsEngine.exportVideo(
+                    context = context,
+                    inputUri = uri,
+                    params = VideoEditParams(
+                        segments = clips,
+                        totalDurationMs = sourceDurationMs,
+                        denoiseEnabled = denoiseEnabled,
+                        denoiseStrength = denoiseStrength,
+                        denoiseMode = denoiseMode,
+                        volumeGain = masterVolume,
+                        extractAudioOnly = true
+                    ),
+                    outputFile = tmpFile,
+                    onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
+                )
             } else {
-                val ext = if (extractAudioOnly) "m4a" else audioFormat.ext
-                val mime = if (extractAudioOnly) "audio/mp4" else audioFormat.mime
-                val outFile = File(context.cacheDir, "${base}_youexplore_$stamps.$ext")
-                if (extractAudioOnly) {
-                    VideoToolsEngine.exportVideo(
-                        context = context,
-                        inputUri = uri,
-                        params = VideoEditParams(
-                            segments = clips,
-                            totalDurationMs = sourceDurationMs,
-                            denoiseEnabled = denoiseEnabled,
-                            denoiseStrength = denoiseStrength,
-                            denoiseMode = denoiseMode,
-                            volumeGain = masterVolume,
-                            extractAudioOnly = true
-                        ),
-                        outputFile = outFile,
-                        onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-                    ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, mime, "YouExplore"); f.delete(); s }
-                } else {
-                    AudioToolsEngine.exportAudio(
-                        context = context,
-                        inputUri = uri,
-                        params = AudioEditParams(
-                            segments = clips,
-                            totalDurationMs = sourceDurationMs,
-                            speed = 1f,
-                            volumeGain = masterVolume,
-                            fadeInMs = fadeInMs,
-                            fadeOutMs = fadeOutMs,
-                            denoiseEnabled = denoiseEnabled,
-                            denoiseStrength = denoiseStrength,
-                            denoiseMode = denoiseMode,
-                            normalizePeak = normalizePeak,
-                            format = audioFormat
-                        ),
-                        outputFile = outFile,
-                        onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
-                    ).map { f -> val s = MediaSaver.saveFileToMediaStore(context, f, f.name, mime, "YouExplore"); f.delete(); s }
-                }
+                AudioToolsEngine.exportAudio(
+                    context = context,
+                    inputUri = uri,
+                    params = AudioEditParams(
+                        segments = clips,
+                        totalDurationMs = sourceDurationMs,
+                        speed = 1f,
+                        volumeGain = masterVolume,
+                        fadeInMs = fadeInMs,
+                        fadeOutMs = fadeOutMs,
+                        denoiseEnabled = denoiseEnabled,
+                        denoiseStrength = denoiseStrength,
+                        denoiseMode = denoiseMode,
+                        normalizePeak = normalizePeak,
+                        format = audioFormat
+                    ),
+                    outputFile = tmpFile,
+                    onProgress = { p, msg -> exportJobs.updateProgress(jobId, p, msg) }
+                )
             }
-            res.onSuccess { savedUri ->
-                if (savedUri != null) exportJobs.completeJob(jobId, outputUri = savedUri, subtitle = "Saved to YouExplore")
-                else exportJobs.failJob(jobId, "Save failed")
-            }.onFailure { err -> exportJobs.failJob(jobId, err.message ?: "Export failed") }
+
+            renderRes.onSuccess { rendered ->
+                if (!extractAudioOnly && saveMode == ExportSaveMode.OVERWRITE_ORIGINAL) {
+                    val ow = MediaSaver.overwriteOriginal(context, uri, rendered, mime)
+                    rendered.delete()
+                    when (ow) {
+                        OverwriteResult.SUCCESS -> exportJobs.completeJob(jobId, outputUri = uri, subtitle = "Replaced ${sourceLoc.displayName}")
+                        OverwriteResult.NEEDS_WRITE_PERMISSION -> exportJobs.failJob(jobId, "Write permission denied")
+                        OverwriteResult.FAILED -> exportJobs.failJob(jobId, "Overwrite failed")
+                    }
+                } else {
+                    val suffix = if (extractAudioOnly) "_audio" else "_edit"
+                    val saved = MediaSaver.saveFileNearOriginal(context, rendered, uri, mime, ext, suffix)
+                    rendered.delete()
+                    if (saved != null) exportJobs.completeJob(jobId, outputUri = saved, subtitle = "Saved to ${sourceLoc.folderLabel}")
+                    else exportJobs.failJob(jobId, "Save failed")
+                }
+            }.onFailure { err ->
+                tmpFile.delete()
+                exportJobs.failJob(jobId, err.message ?: "Export failed")
+            }
         }
     }
 
@@ -512,7 +541,7 @@ fun MediaEditorScreen(
                     )
                 }
                 Button(
-                    onClick = { startExport(extractAudioOnly = false) },
+                    onClick = { showExportSheet = true },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     modifier = Modifier.height(36.dp)
@@ -1192,6 +1221,73 @@ fun MediaEditorScreen(
                         ToolStripButton(Icons.Rounded.MoreHoriz, "More", active = activeDrawer == EditorDrawer.MORE) {
                             activeDrawer = if (activeDrawer == EditorDrawer.MORE) EditorDrawer.NONE else EditorDrawer.MORE
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showExportSheet) {
+        val ext = if (isVideo) "mp4" else audioFormat.ext
+        val copyName = MediaSaver.buildCopyName(sourceLoc.displayName, ext, "_edit")
+        ModalBottomSheet(
+            onDismissRequest = { showExportSheet = false },
+            containerColor = Color(0xFF141414),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Export ${if (isVideo) "Video" else "Audio"}", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(
+                    "${clips.size} clip(s) · ${Formatters.durationPrecise(totalOutDurMs)} · Folder: ${sourceLoc.folderLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFA3A3A3),
+                    maxLines = 2
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                Button(
+                    onClick = {
+                        showExportSheet = false
+                        startExport(extractAudioOnly = false, saveMode = ExportSaveMode.COPY_NEAR_ORIGINAL)
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text("Save as Copy (Near Original)", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
+                Text("Creates $copyName inside ${sourceLoc.folderLabel}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF999999))
+                OutlinedButton(
+                    onClick = {
+                        showExportSheet = false
+                        if (sourceLoc.canDirectOverwrite || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+                            startExport(extractAudioOnly = false, saveMode = ExportSaveMode.OVERWRITE_ORIGINAL)
+                        } else {
+                            onRequestWritePermission(uri) {
+                                startExport(extractAudioOnly = false, saveMode = ExportSaveMode.OVERWRITE_ORIGINAL)
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text("Overwrite Original", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+                Text("Replaces ${sourceLoc.displayName} permanently in place.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8C8C8C))
+                if (isVideo) {
+                    OutlinedButton(
+                        onClick = {
+                            showExportSheet = false
+                            startExport(extractAudioOnly = true, saveMode = ExportSaveMode.COPY_NEAR_ORIGINAL)
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Extract Audio Only (M4A Copy)", color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
