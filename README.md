@@ -4,7 +4,9 @@ Modern minimalist Android media explorer, photo editor, automatic perfect-fit co
 
 ## Download APK
 
-Download the signed release APK (`LuminaStudio-v1.0.apk`, ~15 MB, Android 8.0–15 / API 26–35) from the **[Releases](../../releases/latest)** page and install it directly on your Android device (enable *Install unknown apps* if prompted).
+**[Download LuminaStudio-v1.0.apk (15 MB)](https://github.com/zeroisinf-web/LuminaStudio/raw/downloads/LuminaStudio-v1.0.apk)** — signed release APK (v2-signed, Android 8.0–15 / API 26–35).
+
+Enable *Install unknown apps* if prompted on your Android device and open the downloaded APK. Also linked from **[Releases](../../releases/latest)**.
 
 ## Key Features
 
