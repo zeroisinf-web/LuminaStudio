@@ -2,11 +2,13 @@ package com.lumina.media.core.theme
 
 import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -18,11 +20,11 @@ private val DarkColors = darkColorScheme(
     onPrimary = Color(0xFF000000),
     primaryContainer = Color(0xFF262626),
     onPrimaryContainer = Color(0xFFFFFFFF),
-    secondary = Color(0xFFD4D4D4),
+    secondary = Color(0xFFE0E0E0),
     onSecondary = Color(0xFF000000),
     secondaryContainer = Color(0xFF1F1F1F),
     onSecondaryContainer = Color(0xFFFFFFFF),
-    tertiary = Color(0xFFA3A3A3),
+    tertiary = Color(0xFFB3B3B3),
     onTertiary = Color(0xFF000000),
     background = ObsidianBg,
     onBackground = InkLight,
@@ -34,10 +36,10 @@ private val DarkColors = darkColorScheme(
     surfaceContainerLow = ObsidianSurface,
     surfaceContainer = ObsidianSurfaceElevated,
     surfaceContainerHigh = ObsidianSurfaceHigh,
-    surfaceContainerHighest = Color(0xFF292929),
+    surfaceContainerHighest = Color(0xFF2A2A2A),
     outline = ObsidianOutline,
     outlineVariant = ObsidianOutlineStrong,
-    error = Color(0xFFE5E5E5),
+    error = Color(0xFFF0F0F0),
     onError = Color(0xFF000000)
 )
 
@@ -58,8 +60,8 @@ private val LightColors = lightColorScheme(
     onSurface = InkDark,
     surfaceVariant = CloudSurfaceElevated,
     onSurfaceVariant = InkDarkMuted,
-    surfaceContainerLowest = CloudBg,
-    surfaceContainerLow = CloudSurface,
+    surfaceContainerLowest = CloudSurface,
+    surfaceContainerLow = CloudBg,
     surfaceContainer = CloudSurfaceElevated,
     surfaceContainerHigh = CloudSurfaceHigh,
     surfaceContainerHighest = Color(0xFFD4D4D4),
@@ -83,7 +85,6 @@ fun LuminaTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    // Always enforce pure monochrome Black & White theme (inverted when light mode selected)
     val colorScheme = if (darkTheme) DarkColors else LightColors
 
     val view = LocalView.current
@@ -100,7 +101,12 @@ fun LuminaTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = LuminaTypography,
-        shapes = LuminaShapes,
-        content = content
-    )
+        shapes = LuminaShapes
+    ) {
+        // CRITICAL FIX: MaterialTheme alone leaves LocalContentColor = Color.Black!
+        // Always bind LocalContentColor to onBackground so text & icons never vanish on black!
+        CompositionLocalProvider(LocalContentColor provides colorScheme.onBackground) {
+            content()
+        }
+    }
 }

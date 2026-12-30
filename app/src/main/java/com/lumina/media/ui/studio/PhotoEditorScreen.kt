@@ -112,6 +112,13 @@ fun PhotoEditorScreen(
         }
     }
 
+    androidx.activity.compose.BackHandler(onBack = onBack)
+
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Black,
+        contentColor = Color.White
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -320,6 +327,7 @@ fun PhotoEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showTextDialog = false }) { Text("Cancel") } }
         )
+    }
     }
 }
 

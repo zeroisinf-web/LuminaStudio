@@ -94,6 +94,8 @@ fun MediaViewerScreen(
     val currentItem = items.getOrNull(pagerState.currentPage) ?: items.first()
     val isFav = favorites.contains(currentItem.uri.toString())
 
+    androidx.activity.compose.BackHandler(onBack = onBack)
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pagerState,
@@ -108,7 +110,7 @@ fun MediaViewerScreen(
             }
         }
 
-        // Minimal read-only metadata strip at top (zero buttons up high!)
+        // Minimal read-only metadata strip at top
         AnimatedVisibility(
             visible = chromeVisible,
             enter = fadeIn(),
@@ -137,7 +139,7 @@ fun MediaViewerScreen(
             }
         }
 
-        // One-hand bottom dock containing ALL actions (Back, Fav, Edit, Info, Share, Delete)
+        // One-hand bottom dock with equal-weight slots (never crowds/overlaps!)
         AnimatedVisibility(
             visible = chromeVisible,
             enter = fadeIn(),
@@ -145,30 +147,28 @@ fun MediaViewerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 18.dp)
+                .padding(horizontal = 12.dp, vertical = 16.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
-                    .background(Color(0xE6101010))
+                    .background(Color(0xE8101010))
                     .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ViewerAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Color.White, onBack)
+                ViewerAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Color.White, Modifier.weight(1f), onBack)
                 ViewerAction(
                     if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    "Fav",
-                    Color.White
+                    "Fav", Color.White, Modifier.weight(1f)
                 ) { onToggleFavorite(currentItem.uri.toString()) }
-                ViewerAction(Icons.Rounded.Tune, "Edit", Color.White) { onEdit(currentItem) }
-                ViewerAction(Icons.Rounded.Info, "Info", Color.White) { showInfoSheet = true }
-                ViewerAction(Icons.Rounded.Share, "Share", Color.White) {
+                ViewerAction(Icons.Rounded.Tune, "Edit", Color.White, Modifier.weight(1f)) { onEdit(currentItem) }
+                ViewerAction(Icons.Rounded.Info, "Info", Color.White, Modifier.weight(1f)) { showInfoSheet = true }
+                ViewerAction(Icons.Rounded.Share, "Share", Color.White, Modifier.weight(1f)) {
                     MediaSaver.shareUri(context, currentItem.uri, currentItem.mimeType)
                 }
-                ViewerAction(Icons.Rounded.DeleteOutline, "Del", Color(0xFFB3B3B3)) { onDelete(currentItem) }
+                ViewerAction(Icons.Rounded.DeleteOutline, "Del", Color(0xFFB3B3B3), Modifier.weight(1f)) { onDelete(currentItem) }
             }
         }
     }
@@ -217,18 +217,19 @@ private fun ViewerAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
         Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
 }
 

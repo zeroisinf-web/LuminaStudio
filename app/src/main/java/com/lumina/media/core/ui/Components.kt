@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -58,6 +59,7 @@ fun GlassCard(
     val clickMod = if (onClick != null) {
         Modifier.clickable(onClick = onClick)
     } else Modifier
+    val autoContentColor = if (containerColor.luminance() < 0.45f) Color.White else Color.Black
     Box(
         modifier = modifier
             .clip(shape)
@@ -65,7 +67,11 @@ fun GlassCard(
             .border(0.8.dp, borderColor, shape)
             .then(clickMod)
     ) {
-        content()
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides autoContentColor
+        ) {
+            content()
+        }
     }
 }
 

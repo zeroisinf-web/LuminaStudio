@@ -91,6 +91,8 @@ import com.lumina.media.core.util.ImageUtils
 import com.lumina.media.core.util.MediaSaver
 import com.lumina.media.engine.collage.AspectPreset
 import com.lumina.media.engine.collage.AutoCollageEngine
+import androidx.compose.foundation.verticalScroll
+import com.lumina.media.engine.collage.CollageExportQuality
 import com.lumina.media.engine.collage.CollageLayout
 import com.lumina.media.engine.collage.CollageMode
 import com.lumina.media.engine.collage.CollagePhotoTransform
@@ -113,9 +115,12 @@ fun CollageEditorScreen(
     val haptic = LocalHapticFeedback.current
 
     var uris by remember { mutableStateOf(initialUris) }
+    var photoDims by remember { mutableStateOf<List<Pair<Int, Int>>>(initialUris.map { 1080 to 1080 }) }
     var ratios by remember { mutableStateOf<List<Float>>(initialUris.map { 1f }) }
     var mode by remember { mutableStateOf(initialMode) }
     var aspectPreset by remember { mutableStateOf(AspectPreset.AUTO) }
+    var exportQuality by remember { mutableStateOf(CollageExportQuality.ORIGINAL) }
+    var exportPng by remember { mutableStateOf(false) }
     var variant by remember { mutableIntStateOf(0) }
     var layout by remember { mutableStateOf(AutoCollageEngine.solve(ratios, mode, aspectPreset.ratio, variant)) }
     var undoStack by remember { mutableStateOf<List<CollageLayout>>(emptyList()) }
@@ -142,9 +147,13 @@ fun CollageEditorScreen(
 
     LaunchedEffect(uris) {
         if (uris.isEmpty()) return@LaunchedEffect
-        val loaded = uris.map { ImageUtils.readAspectRatio(context, it) }
-        ratios = loaded
-        layout = AutoCollageEngine.solve(loaded, mode, aspectPreset.ratio, variant)
+        val loadedDims = uris.map { ImageUtils.readDimensions(context, it) }
+        photoDims = loadedDims
+        val loadedRatios = loadedDims.map { (w, h) ->
+            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.05f, 20f) else 1f
+        }
+        ratios = loadedRatios
+        layout = AutoCollageEngine.solve(loadedRatios, mode, aspectPreset.ratio, variant)
         ImageUtils.decodeSampledBitmap(context, uris.first(), 160)?.let { bmp ->
             extractedPalette = ImageUtils.extractDominantPalette(bmp)
             bmp.recycle()
@@ -155,6 +164,17 @@ fun CollageEditorScreen(
         layout = AutoCollageEngine.solve(ratios, mode, aspectPreset.ratio, variant)
     }
 
+    val targetDims = remember(photoDims, layout, mode, exportQuality) {
+        AutoCollageEngine.computeCanvasDimensions(photoDims, layout, mode, exportQuality)
+    }
+
+    androidx.activity.compose.BackHandler(onBack = onBack)
+
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Black,
+        contentColor = Color.White
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -162,17 +182,24 @@ fun CollageEditorScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Minimal read-only Fit Score badge at top (all interactive buttons sit at bottom!)
+        // Minimal read-only Fit Score + live true pixel dimensions readout
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                "AUTO COLLAGE",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White
-            )
+            Column {
+                Text(
+                    if (swapMode) "TAP ANOTHER PHOTO" else "AUTO COLLAGE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+                Text(
+                    "${targetDims.first} × ${targetDims.second} px · ${exportQuality.label.uppercase()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFA3A3A3)
+                )
+            }
             Surface(color = Color.White.copy(alpha = 0.14f), shape = CircleShape) {
                 Text(
                     "${layout.fitScorePercent}% FIT · ${layout.modeLabel.uppercase()}",
@@ -198,14 +225,34 @@ fun CollageEditorScreen(
                     Text("Pick Photos (2–20)")
                 }
             } else {
-                val canvasR = layout.canvasAspectRatio.coerceIn(0.35f, 2.8f)
+                val isStitchV = mode == CollageMode.STITCH_VERTICAL
+                val isStitchH = mode == CollageMode.STITCH_HORIZONTAL
+                val canvasR = if (isStitchV || isStitchH) {
+                    layout.canvasAspectRatio.coerceIn(0.02f, 50f)
+                } else {
+                    layout.canvasAspectRatio.coerceIn(0.35f, 2.8f)
+                }
                 val bgBrush = when {
                     gradientPair != null -> Brush.linearGradient(listOf(Color(gradientPair!!.first), Color(gradientPair!!.second)))
                     else -> Brush.linearGradient(listOf(Color(bgColor), Color(bgColor)))
                 }
-                BoxWithConstraints(
-                    modifier = Modifier
+                val canvasMod = when {
+                    isStitchV -> Modifier
+                        .fillMaxWidth()
                         .aspectRatio(canvasR)
+                    isStitchH -> Modifier
+                        .height(260.dp)
+                        .aspectRatio(canvasR)
+                    else -> Modifier.aspectRatio(canvasR)
+                }
+                val scrollWrapperMod = when {
+                    isStitchV -> Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    isStitchH -> Modifier.fillMaxSize().horizontalScroll(rememberScrollState())
+                    else -> Modifier.fillMaxSize()
+                }
+                Box(modifier = scrollWrapperMod, contentAlignment = Alignment.Center) {
+                BoxWithConstraints(
+                    modifier = canvasMod
                         .clip(RoundedCornerShape(12.dp))
                         .background(bgBrush)
                         .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
@@ -302,6 +349,7 @@ fun CollageEditorScreen(
                         )
                     }
                 }
+                }
             }
         }
 
@@ -371,7 +419,16 @@ fun CollageEditorScreen(
                         }
                     }
                 }
-                1 -> Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                1 -> Column(modifier = Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CollageExportQuality.entries.forEach { q ->
+                            FilterChipPill(q.label, exportQuality == q, { exportQuality = q })
+                        }
+                        FilterChipPill(if (exportPng) "PNG Lossless" else "JPG 98%", exportPng, { exportPng = !exportPng })
+                    }
                     SliderRow("Gap", spacingDp, 0f..24f) { spacingDp = it }
                     SliderRow("Border", paddingDp, 0f..32f) { paddingDp = it }
                     SliderRow("Corners", radiusDp, 0f..32f) { radiusDp = it }
@@ -408,7 +465,7 @@ fun CollageEditorScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
             )
 
-            // Bottom Thumb Action Bar: Back · Add · Undo · Save 2K
+            // Bottom Thumb Action Bar: Back · Add · Undo · Save Original / 4K / 2K
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -430,12 +487,12 @@ fun CollageEditorScreen(
                         if (exporting || uris.isEmpty()) return@Button
                         exporting = true
                         scope.launch {
-                            val pxScale = 2048f / 360f
                             val cfg = CollageRenderConfig(
-                                widthPx = 2048,
-                                spacingPx = spacingDp * pxScale,
-                                outerPaddingPx = paddingDp * pxScale,
-                                cornerRadiusPx = radiusDp * pxScale,
+                                quality = exportQuality,
+                                mode = mode,
+                                spacingDp = spacingDp,
+                                outerPaddingDp = paddingDp,
+                                cornerRadiusDp = radiusDp,
                                 backgroundColor = bgColor,
                                 gradientColors = gradientPair,
                                 useBlurredFirstPhoto = useBlurBg,
@@ -444,13 +501,18 @@ fun CollageEditorScreen(
                             )
                             val bmp = AutoCollageEngine.renderToBitmap(context, uris, layout, cfg)
                             if (bmp != null) {
+                                val outDims = "${bmp.width}×${bmp.height}"
                                 val saved = MediaSaver.saveBitmapToGallery(
-                                    context, bmp, "YouExplore_Collage_${Formatters.fileStamp()}",
-                                    subFolder = "YouExplore", format = Bitmap.CompressFormat.JPEG, quality = 95
+                                    context,
+                                    bmp,
+                                    "YouExplore_Collage_${Formatters.fileStamp()}",
+                                    subFolder = "YouExplore",
+                                    format = if (exportPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+                                    quality = if (exportPng) 100 else 98
                                 )
                                 bmp.recycle(); exporting = false
                                 if (saved != null) {
-                                    Toast.makeText(context, "Saved 2K to Pictures/YouExplore", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Saved $outDims px to Pictures/YouExplore", Toast.LENGTH_LONG).show()
                                     onExported(saved)
                                 }
                             } else {
@@ -466,7 +528,7 @@ fun CollageEditorScreen(
                     else {
                         Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Save 2K")
+                        Text("Save ${if (exportQuality == CollageExportQuality.ORIGINAL) "Orig" else exportQuality.label}")
                     }
                 }
             }
@@ -487,6 +549,7 @@ fun CollageEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showTextDialog = false }) { Text("Cancel") } }
         )
+    }
     }
 }
 

@@ -81,12 +81,19 @@ data class CollageTextLayer(
     val sizeSp: Float = 26f
 )
 
+enum class CollageExportQuality(val label: String, val maxWidthPx: Int?) {
+    Q_2K("2K", 2048),
+    Q_4K("4K", 3840),
+    ORIGINAL("Original", null)
+}
+
 data class CollageRenderConfig(
-    val widthPx: Int = 2048,
-    val spacingPx: Float = 12f,
-    val outerPaddingPx: Float = 16f,
-    val cornerRadiusPx: Float = 20f,
-    val backgroundColor: Int = 0xFF0C0C10.toInt(),
+    val quality: CollageExportQuality = CollageExportQuality.ORIGINAL,
+    val mode: CollageMode = CollageMode.AUTO_PERFECT_FIT,
+    val spacingDp: Float = 4f,
+    val outerPaddingDp: Float = 6f,
+    val cornerRadiusDp: Float = 10f,
+    val backgroundColor: Int = 0xFF000000.toInt(),
     val gradientColors: Pair<Int, Int>? = null,
     val useBlurredFirstPhoto: Boolean = false,
     val transforms: Map<Int, CollagePhotoTransform> = emptyMap(),
@@ -286,7 +293,7 @@ object AutoCollageEngine {
             y += h
             cell
         }
-        val canvasR = (1f / totalH).coerceIn(0.18f, 3.0f)
+        val canvasR = (1f / totalH).coerceIn(0.02f, 50f)
         return CollageLayout(cells, canvasR, 100, "Vertical Stitch")
     }
 
@@ -299,7 +306,7 @@ object AutoCollageEngine {
             x += w
             cell
         }
-        val canvasR = totalW.coerceIn(0.35f, 5.0f)
+        val canvasR = totalW.coerceIn(0.02f, 50f)
         return CollageLayout(cells, canvasR, 100, "Horizontal Stitch")
     }
 
@@ -568,7 +575,62 @@ object AutoCollageEngine {
         return layout.copy(cells = list)
     }
 
-    /** High-resolution Android Bitmap renderer for export (up to 4K!). */
+    /**
+     * Pure JVM calculator for exact canvas export dimensions.
+     * - [CollageExportQuality.ORIGINAL]:
+     *   - Vertical Stitch uses the full native width of the sharpest photo and full natural sum height.
+     *   - Horizontal Stitch uses the full native height of the sharpest photo and full natural sum width.
+     *   - Collages solve exact canvas dimensions so every cell keeps >= native source resolution!
+     * - Clamps proportionally ONLY if raw pixel count exceeds [maxPixelBudget] so huge stitches stay as sharp as RAM allows without OOM.
+     */
+    fun computeCanvasDimensions(
+        photoDims: List<Pair<Int, Int>>,
+        layout: CollageLayout,
+        mode: CollageMode,
+        quality: CollageExportQuality,
+        maxPixelBudget: Long = 48_000_000L
+    ): Pair<Int, Int> {
+        val safeRatio = layout.canvasAspectRatio.coerceIn(0.02f, 50f)
+        val (rawW, rawH) = when {
+            quality.maxWidthPx != null -> {
+                val w = quality.maxWidthPx.toDouble()
+                val h = w / safeRatio.toDouble()
+                w to h
+            }
+            mode == CollageMode.STITCH_VERTICAL -> {
+                val maxW = photoDims.maxOfOrNull { it.first }?.coerceAtLeast(640) ?: 2048
+                val h = maxW.toDouble() / safeRatio.toDouble()
+                maxW.toDouble() to h
+            }
+            mode == CollageMode.STITCH_HORIZONTAL -> {
+                val maxH = photoDims.maxOfOrNull { it.second }?.coerceAtLeast(640) ?: 2048
+                val w = maxH.toDouble() * safeRatio.toDouble()
+                w to maxH.toDouble()
+            }
+            else -> {
+                // Exact native-density canvas: every cell matches its sharpest photo width & height!
+                var neededW = 1080.0
+                for (cell in layout.cells) {
+                    val (pw, ph) = photoDims.getOrNull(cell.photoIndex) ?: continue
+                    val reqWFromWidth = pw.toDouble() / cell.width.coerceAtLeast(0.05f)
+                    val reqWFromHeight = (ph.toDouble() / cell.height.coerceAtLeast(0.05f)) * safeRatio
+                    neededW = max(neededW, max(reqWFromWidth, reqWFromHeight))
+                }
+                neededW to (neededW / safeRatio.toDouble())
+            }
+        }
+
+        val pixels = rawW * rawH
+        val scale = if (pixels > maxPixelBudget.toDouble()) {
+            sqrt(maxPixelBudget.toDouble() / pixels)
+        } else 1.0
+
+        val finalW = (rawW * scale).roundToInt().coerceAtLeast(320)
+        val finalH = (rawH * scale).roundToInt().coerceAtLeast(320)
+        return finalW to finalH
+    }
+
+    /** High-resolution Android Bitmap renderer supporting FULL ORIGINAL resolution beyond 2K/4K! */
     suspend fun renderToBitmap(
         context: Context,
         uris: List<Uri>,
@@ -577,11 +639,29 @@ object AutoCollageEngine {
     ): Bitmap? = withContext(Dispatchers.IO) {
         if (uris.isEmpty() || layout.cells.isEmpty()) return@withContext null
 
-        val outW = config.widthPx.coerceIn(640, 3840)
-        val outH = (outW / layout.canvasAspectRatio.coerceIn(0.2f, 5f)).roundToInt().coerceIn(480, 4800)
+        val dims = uris.map { ImageUtils.readDimensions(context, it) }
+        // Allocate safely against live heap headroom (up to 48 MP on large-heap devices!)
+        val runtime = Runtime.getRuntime()
+        val maxHeap = runtime.maxMemory()
+        val usedHeap = runtime.totalMemory() - runtime.freeMemory()
+        val freeBytes = (maxHeap - usedHeap).coerceAtLeast(64L * 1024L * 1024L)
+        val dynamicBudgetPx = ((freeBytes * 0.48) / 4.0).toLong().coerceIn(8_000_000L, 48_000_000L)
 
-        val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        var (outW, outH) = computeCanvasDimensions(dims, layout, config.mode, config.quality, dynamicBudgetPx)
+
+        // Create bitmap with automatic single OOM step-down safety net
+        val result: Bitmap = try {
+            Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            System.gc()
+            outW = (outW * 0.72f).roundToInt().coerceAtLeast(640)
+            outH = (outH * 0.72f).roundToInt().coerceAtLeast(640)
+            Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        }
+
         val canvas = Canvas(result)
+        // Reference short edge so gaps, borders, corners & text scale naturally even on 1080x20000 stitches!
+        val refPxScale = min(outW, outH) / 360f
 
         // 1. Background
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -597,22 +677,20 @@ object AutoCollageEngine {
         }
         canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), bgPaint)
 
-        // Optional blurred first photo backdrop
         if (config.useBlurredFirstPhoto) {
             ImageUtils.decodeSampledBitmap(context, uris.first(), 160)?.let { tiny ->
-                val scaled = Bitmap.createScaledBitmap(tiny, 36, (36 * outH / outW).coerceAtLeast(16), true)
+                val scaled = Bitmap.createScaledBitmap(tiny, 36, (36 * outH / outW).coerceIn(16, 256), true)
                 val up = Bitmap.createScaledBitmap(scaled, outW, outH, true)
                 canvas.drawBitmap(up, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 150 })
-                tiny.recycle()
-                scaled.recycle()
-                up.recycle()
+                tiny.recycle(); scaled.recycle(); up.recycle()
                 canvas.drawColor(Color.argb(90, 0, 0, 0))
             }
         }
 
-        // 2. Decode per-photo bitmaps sized to cell dimensions to stay fast & OOM-free
-        val pad = config.outerPaddingPx
-        val halfGap = config.spacingPx / 2f
+        // 2. Decode per-photo bitmaps at full needed cell resolution (NO 2200px cap!)
+        val pad = config.outerPaddingDp * refPxScale
+        val halfGap = (config.spacingDp * refPxScale) / 2f
+        val cornerPx = config.cornerRadiusDp * refPxScale
         val innerW = (outW - pad * 2f).coerceAtLeast(1f)
         val innerH = (outH - pad * 2f).coerceAtLeast(1f)
         val sortedCells = layout.cells.sortedBy { it.zIndex }
@@ -630,8 +708,13 @@ object AutoCollageEngine {
             val rect = RectF(left, top, right, bottom)
             if (rect.width() <= 2f || rect.height() <= 2f) continue
 
-            val maxCellPx = max(rect.width(), rect.height()).roundToInt().coerceIn(256, 2200)
-            val bmp = ImageUtils.decodeSampledBitmap(context, uri, maxCellPx) ?: continue
+            val neededCellPx = max(rect.width(), rect.height()).roundToInt().coerceAtLeast(512)
+            val decodeMax = if (config.quality == CollageExportQuality.ORIGINAL) {
+                neededCellPx.coerceAtMost(8192)
+            } else {
+                neededCellPx.coerceAtMost(4096)
+            }
+            val bmp = ImageUtils.decodeSampledBitmap(context, uri, decodeMax) ?: continue
 
             canvas.save()
             if (cell.rotationDeg != 0f) {
@@ -639,13 +722,10 @@ object AutoCollageEngine {
             }
 
             clipPath.reset()
-            clipPath.addRoundRect(rect, config.cornerRadiusPx, config.cornerRadiusPx, Path.Direction.CW)
+            clipPath.addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW)
             canvas.clipPath(clipPath)
 
-            // Dark matte behind fitInside photos
-            if (tx.fitInside) {
-                canvas.drawColor(Color.argb(110, 20, 20, 28))
-            }
+            if (tx.fitInside) canvas.drawColor(Color.argb(110, 20, 20, 28))
 
             val matrix = Matrix()
             val bw = bmp.width.toFloat()
@@ -677,21 +757,15 @@ object AutoCollageEngine {
 
         // 3. Text layers
         if (config.textLayers.isNotEmpty()) {
-            val scaleFactor = outW / 360f
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
                 isFakeBoldText = true
-                setShadowLayer(8f * scaleFactor * 0.5f, 0f, 3f * scaleFactor * 0.5f, Color.argb(160, 0, 0, 0))
+                setShadowLayer(8f * refPxScale * 0.5f, 0f, 3f * refPxScale * 0.5f, Color.argb(160, 0, 0, 0))
             }
             config.textLayers.forEach { layer ->
                 textPaint.color = layer.colorInt
-                textPaint.textSize = layer.sizeSp * scaleFactor
-                canvas.drawText(
-                    layer.text,
-                    layer.xNorm * outW,
-                    layer.yNorm * outH,
-                    textPaint
-                )
+                textPaint.textSize = layer.sizeSp * refPxScale
+                canvas.drawText(layer.text, layer.xNorm * outW, layer.yNorm * outH, textPaint)
             }
         }
 

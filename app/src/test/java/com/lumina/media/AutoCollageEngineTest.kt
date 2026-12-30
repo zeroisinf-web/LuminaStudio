@@ -1,6 +1,7 @@
 package com.lumina.media
 
 import com.lumina.media.engine.collage.AutoCollageEngine
+import com.lumina.media.engine.collage.CollageExportQuality
 import com.lumina.media.engine.collage.CollageMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,30 +13,60 @@ class AutoCollageEngineTest {
     @Test
     fun perfectFitMixedPhotosCoversFullCanvasWithHighScore() {
         val mixed = listOf(0.56f, 1.78f, 0.75f, 1.33f, 1.0f, 0.67f)
-        val layout = AutoCollageEngine.solve(
-            ratios = mixed,
-            mode = CollageMode.AUTO_PERFECT_FIT,
-            requestedCanvasRatio = null,
-            variant = 0
-        )
+        val layout = AutoCollageEngine.solve(mixed, CollageMode.AUTO_PERFECT_FIT, null, variant = 0)
 
         assertEquals(mixed.size, layout.cells.size)
-        // Every photo index 0..n-1 appears exactly once
         assertEquals(mixed.indices.toSet(), layout.cells.map { it.photoIndex }.toSet())
-        // Total cell area must equal 1.0 (zero wasted canvas gap!)
         val area = layout.cells.sumOf { (it.width * it.height).toDouble() }
         assertTrue("Expected full area 1.0, got $area", abs(area - 1.0) < 0.02)
-        // Mixed aspect ratios should still achieve a high Fit Score!
         assertTrue("Expected fit score >= 75, got ${layout.fitScorePercent}", layout.fitScorePercent >= 75)
     }
 
     @Test
-    fun stitchVerticalPreserves100PercentFit() {
-        val ratios = listOf(0.5f, 1.5f, 1.0f)
+    fun stitchVerticalPreserves100PercentFitAndOriginalLongDimensions() {
+        val dims = List(5) { 1080 to 2400 }
+        val ratios = dims.map { it.first.toFloat() / it.second.toFloat() }
         val layout = AutoCollageEngine.solve(ratios, CollageMode.STITCH_VERTICAL)
         assertEquals(100, layout.fitScorePercent)
-        assertEquals(3, layout.cells.size)
-        assertTrue(abs(layout.cells.sumOf { it.height.toDouble() } - 1.0) < 0.005)
+        assertEquals(5, layout.cells.size)
+
+        val (outW, outH) = AutoCollageEngine.computeCanvasDimensions(
+            photoDims = dims,
+            layout = layout,
+            mode = CollageMode.STITCH_VERTICAL,
+            quality = CollageExportQuality.ORIGINAL
+        )
+        assertEquals(1080, outW)
+        assertEquals(12000, outH)
+    }
+
+    @Test
+    fun stitchHorizontalExceeds4KAtOriginalResolution() {
+        val dims = List(4) { 1920 to 1080 }
+        val ratios = dims.map { it.first.toFloat() / it.second.toFloat() }
+        val layout = AutoCollageEngine.solve(ratios, CollageMode.STITCH_HORIZONTAL)
+        val (outW, outH) = AutoCollageEngine.computeCanvasDimensions(
+            photoDims = dims,
+            layout = layout,
+            mode = CollageMode.STITCH_HORIZONTAL,
+            quality = CollageExportQuality.ORIGINAL
+        )
+        assertEquals(7680, outW)
+        assertEquals(1080, outH)
+    }
+
+    @Test
+    fun originalCollageExceeds2KForHighResPhotos() {
+        val dims = List(4) { 3000 to 4000 }
+        val ratios = dims.map { it.first.toFloat() / it.second.toFloat() }
+        val layout = AutoCollageEngine.solve(ratios, CollageMode.AUTO_GRID)
+        val (outW, outH) = AutoCollageEngine.computeCanvasDimensions(
+            photoDims = dims,
+            layout = layout,
+            mode = CollageMode.AUTO_GRID,
+            quality = CollageExportQuality.ORIGINAL
+        )
+        assertTrue("Expected Original collage width > 3840 (4K), got ${outW}x${outH}", outW > 3840)
     }
 
     @Test

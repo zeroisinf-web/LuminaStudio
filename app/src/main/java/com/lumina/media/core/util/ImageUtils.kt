@@ -60,18 +60,22 @@ object ImageUtils {
         }.getOrNull()
     }
 
-    suspend fun readAspectRatio(context: Context, uri: Uri): Float = withContext(Dispatchers.IO) {
+    suspend fun readDimensions(context: Context, uri: Uri): Pair<Int, Int> = withContext(Dispatchers.IO) {
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
             }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching 1f
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching 1080 to 1080
             val rot = readExifRotation(context, uri)
-            val w = if (rot == 90 || rot == 270) bounds.outHeight else bounds.outWidth
-            val h = if (rot == 90 || rot == 270) bounds.outWidth else bounds.outHeight
-            (w.toFloat() / h.toFloat()).coerceIn(0.25f, 4.0f)
-        }.getOrDefault(1f)
+            if (rot == 90 || rot == 270) bounds.outHeight to bounds.outWidth
+            else bounds.outWidth to bounds.outHeight
+        }.getOrDefault(1080 to 1080)
+    }
+
+    suspend fun readAspectRatio(context: Context, uri: Uri): Float = withContext(Dispatchers.IO) {
+        val (w, h) = readDimensions(context, uri)
+        if (w <= 0 || h <= 0) 1f else (w.toFloat() / h.toFloat()).coerceIn(0.05f, 20.0f)
     }
 
     fun readExifRotation(context: Context, uri: Uri): Int {

@@ -38,6 +38,7 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    androidx.activity.compose.BackHandler(onBack = onBack)
     Column(
         modifier = Modifier
             .fillMaxSize()

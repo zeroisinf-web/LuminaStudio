@@ -74,6 +74,8 @@ fun BatchJoinScreen(
         if (picked.isNotEmpty()) uris = (uris + picked).distinct()
     }
 
+    androidx.activity.compose.BackHandler(onBack = onBack)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
