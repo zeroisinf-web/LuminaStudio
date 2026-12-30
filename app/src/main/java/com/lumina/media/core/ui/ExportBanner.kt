@@ -74,19 +74,19 @@ fun ExportProgressBanner(
                                 ExportStatus.COMPLETED -> Icon(
                                     Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = EmeraldAccent,
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 ExportStatus.FAILED -> Icon(
                                     Icons.Rounded.ErrorOutline,
                                     contentDescription = null,
-                                    tint = RoseAccent,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 else -> Text(
                                     text = if (job.isIndeterminate) "…" else "${(job.progress * 100).toInt()}%",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = CyanAccent,
+                                    color = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.width(42.dp)
                                 )
                             }
@@ -118,7 +118,7 @@ fun ExportProgressBanner(
                                 Icon(
                                     Icons.Rounded.Share,
                                     contentDescription = "Share",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -143,20 +143,20 @@ fun ExportProgressBanner(
                             LinearProgressIndicator(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = CyanAccent,
-                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                color = MaterialTheme.colorScheme.onBackground,
+                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
                             )
                         } else {
                             LinearProgressIndicator(
                                 progress = { job.progress },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = CyanAccent,
-                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                color = MaterialTheme.colorScheme.onBackground,
+                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
                             )
                         }
                     }

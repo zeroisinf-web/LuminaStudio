@@ -2,33 +2,41 @@ package com.lumina.media.core.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Pure OLED Obsidian palette — ultra-minimalist, zero visual fatigue
-val ObsidianBg = Color(0xFF09090C)
-val ObsidianSurface = Color(0xFF121218)
-val ObsidianSurfaceElevated = Color(0xFF1A1A23)
-val ObsidianSurfaceHigh = Color(0xFF23232F)
-val ObsidianOutline = Color(0x18FFFFFF)
-val ObsidianOutlineStrong = Color(0x2EFFFFFF)
+// Pure Black & White OLED Monochrome — Leica / Nothing / Swiss minimalism
+val ObsidianBg = Color(0xFF000000)
+val ObsidianSurface = Color(0xFF0B0B0B)
+val ObsidianSurfaceElevated = Color(0xFF141414)
+val ObsidianSurfaceHigh = Color(0xFF1E1E1E)
+val ObsidianOutline = Color(0x22FFFFFF)
+val ObsidianOutlineStrong = Color(0x45FFFFFF)
 
-// Light mode palette
-val CloudBg = Color(0xFFF6F7FB)
-val CloudSurface = Color(0xFFFFFFFF)
-val CloudSurfaceElevated = Color(0xFFEEF0F6)
-val CloudSurfaceHigh = Color(0xFFE3E6F0)
-val CloudOutline = Color(0x14000000)
+// Inverted crisp White & Black Light Mode
+val CloudBg = Color(0xFFFFFFFF)
+val CloudSurface = Color(0xFFF6F6F6)
+val CloudSurfaceElevated = Color(0xFFECECEC)
+val CloudSurfaceHigh = Color(0xFFE0E0E0)
+val CloudOutline = Color(0x1E000000)
 
-// Refined modern accents
-val IndigoPrimary = Color(0xFF7B73FF)
-val IndigoDeep = Color(0xFF5A51E8)
-val CyanAccent = Color(0xFF22D3EE)
-val EmeraldAccent = Color(0xFF10B981)
-val AmberAccent = Color(0xFFF59E0B)
-val RoseAccent = Color(0xFFFF5C8A)
-val PurpleAccent = Color(0xFFA855F7)
+// Strict monochrome semantic aliases (preserves high-contrast legibility everywhere)
+val MonoWhite = Color(0xFFFFFFFF)
+val MonoSilver = Color(0xFFD4D4D4)
+val MonoGray = Color(0xFF9E9E9E)
+val MonoMuted = Color(0xFF6B6B6B)
+val MonoCharcoal = Color(0xFF262626)
+val MonoBlack = Color(0xFF000000)
 
-// Typography colors
-val InkLight = Color(0xFFF4F5F8)
-val InkLightMuted = Color(0xFF9CA3B5)
-val InkLightSubtle = Color(0xFF6B7285)
-val InkDark = Color(0xFF11131A)
-val InkDarkMuted = Color(0xFF5A6072)
+// Kept aliases mapped strictly to pure monochrome shades so every screen stays cohesive B&W
+val IndigoPrimary = MonoWhite
+val IndigoDeep = MonoBlack
+val CyanAccent = MonoWhite
+val EmeraldAccent = MonoSilver
+val AmberAccent = MonoGray
+val RoseAccent = MonoSilver
+val PurpleAccent = MonoSilver
+
+// Typography ink
+val InkLight = Color(0xFFFFFFFF)
+val InkLightMuted = Color(0xFFA3A3A3)
+val InkLightSubtle = Color(0xFF6E6E6E)
+val InkDark = Color(0xFF000000)
+val InkDarkMuted = Color(0xFF525252)

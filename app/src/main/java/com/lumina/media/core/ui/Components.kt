@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,11 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -45,7 +48,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 20.dp,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     borderColor: Color = MaterialTheme.colorScheme.outline,
     onClick: (() -> Unit)? = null,
@@ -59,7 +62,7 @@ fun GlassCard(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .border(0.75.dp, borderColor, shape)
+            .border(0.8.dp, borderColor, shape)
             .then(clickMod)
     ) {
         content()
@@ -103,9 +106,9 @@ fun SectionHeader(
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(CircleShape)
                     .clickable(onClick = onAction)
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
@@ -113,6 +116,7 @@ fun SectionHeader(
     }
 }
 
+/** Razor-clean monochrome B&W segmented pill bar with haptic tick. */
 @Composable
 fun SegmentedPillBar(
     options: List<String>,
@@ -120,14 +124,15 @@ fun SegmentedPillBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val haptic = LocalHapticFeedback.current
+    val shape = CircleShape
     Row(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(0.75.dp, MaterialTheme.colorScheme.outline, shape)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .border(0.8.dp, MaterialTheme.colorScheme.outline, shape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         options.forEachIndexed { idx, label ->
@@ -135,22 +140,25 @@ fun SegmentedPillBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(CircleShape)
                     .background(
-                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                        if (selected) MaterialTheme.colorScheme.primary
                         else Color.Transparent
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { onSelect(idx) }
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(idx)
+                    }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) MaterialTheme.colorScheme.primary
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
@@ -159,6 +167,7 @@ fun SegmentedPillBar(
     }
 }
 
+/** Pure monochrome chip pill — inverted solid fill when selected. */
 @Composable
 fun FilterChipPill(
     label: String,
@@ -167,19 +176,22 @@ fun FilterChipPill(
     leadingIcon: ImageVector? = null,
     modifier: Modifier = Modifier
 ) {
-    val shape = CircleShape
+    val haptic = LocalHapticFeedback.current
     val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
-    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = modifier
-            .clip(shape)
+            .clip(CircleShape)
             .background(bg)
             .border(
-                0.75.dp,
-                if (selected) Color.Transparent else MaterialTheme.colorScheme.outline,
-                shape
+                0.8.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                CircleShape
             )
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -191,7 +203,7 @@ fun FilterChipPill(
                 tint = fg,
                 modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
         }
         Text(
             text = label,
@@ -202,7 +214,36 @@ fun FilterChipPill(
     }
 }
 
-/** Smooth animated multi-segment storage ring (Cx File Explorer inspired, modernized). */
+/** One-hand bottom circular icon pill button. */
+@Composable
+fun ThumbIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.8.dp, if (active) Color.Transparent else MaterialTheme.colorScheme.outline, CircleShape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Crisp monochrome animated storage ring. */
 @Composable
 fun SegmentedStorageRing(
     usedFraction: Float,
@@ -210,14 +251,14 @@ fun SegmentedStorageRing(
     centerPrimary: String,
     centerSecondary: String,
     modifier: Modifier = Modifier,
-    strokeWidth: Dp = 12.dp
+    strokeWidth: Dp = 10.dp
 ) {
     val animatedUsed by animateFloatAsState(
         targetValue = usedFraction.coerceIn(0f, 1f),
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 120f),
         label = "storageRing"
     )
-    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -233,7 +274,7 @@ fun SegmentedStorageRing(
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                style = Stroke(width = strokePx, cap = StrokeCap.Butt)
             )
 
             var startAngle = -90f
@@ -245,11 +286,11 @@ fun SegmentedStorageRing(
                     drawArc(
                         color = color,
                         startAngle = startAngle,
-                        sweepAngle = (sweep - 2f).coerceAtLeast(1.5f),
+                        sweepAngle = (sweep - 2.5f).coerceAtLeast(1.5f),
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        style = Stroke(width = strokePx, cap = StrokeCap.Butt)
                     )
                     startAngle += sweep
                 }
@@ -265,25 +306,30 @@ fun SegmentedStorageRing(
                 text = centerSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp
+                fontSize = 9.5.sp
             )
         }
     }
 }
 
+/** Crisp monochrome Studio action tile. */
 @Composable
 fun StudioActionTile(
     icon: ImageVector,
     label: String,
-    accent: Color,
+    accent: Color = MaterialTheme.colorScheme.onBackground,
     badge: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -291,34 +337,36 @@ fun StudioActionTile(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(0.75.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(0.8.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = accent,
-                    modifier = Modifier.size(23.dp)
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(22.dp)
                 )
             }
             if (badge != null) {
                 Surface(
-                    color = accent,
-                    shape = CircleShape,
-                    modifier = Modifier.padding(top = 0.dp)
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape
                 ) {
                     Text(
                         text = badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
@@ -329,10 +377,11 @@ fun StudioActionTile(
     }
 }
 
+/** Monochrome inverted icon circle badge. */
 @Composable
 fun GradientIconBadge(
     icon: ImageVector,
-    colors: List<Color>,
+    colors: List<Color> = emptyList(),
     size: Dp = 54.dp,
     iconSize: Dp = 26.dp
 ) {
@@ -340,13 +389,13 @@ fun GradientIconBadge(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Brush.linearGradient(colors)),
+            .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -364,22 +413,23 @@ fun EmptyStateView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 36.dp, vertical = 48.dp),
+            .padding(horizontal = 36.dp, vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(68.dp)
+                .size(64.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(0.8.dp, MaterialTheme.colorScheme.outline, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(30.dp)
+                tint = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.size(28.dp)
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -396,9 +446,13 @@ fun EmptyStateView(
         )
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(18.dp))
-            androidx.compose.material3.Button(
+            Button(
                 onClick = onAction,
-                shape = CircleShape
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
                 Text(actionLabel)
             }

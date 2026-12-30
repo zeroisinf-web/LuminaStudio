@@ -500,20 +500,21 @@ private fun FloatingBottomNav(
         modifier = modifier
             .fillMaxWidth()
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f))
-            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f))
+            .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { (label, icon, idx) ->
             val selected = idx == selectedIndex
-            val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val bg = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+            val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
+                    .clip(CircleShape)
+                    .background(bg)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -521,8 +522,8 @@ private fun FloatingBottomNav(
                     .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(icon as ImageVector, contentDescription = label, tint = fg, modifier = Modifier.size(21.dp))
-                Spacer(Modifier.height(2.dp))
+                Icon(icon as ImageVector, contentDescription = label, tint = fg, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(label, style = MaterialTheme.typography.labelSmall, color = fg)
             }
         }
